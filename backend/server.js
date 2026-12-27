@@ -18,8 +18,32 @@ const FIRESTORE_DATABASE_ID =
   "ai-studio-android-baqeersm-7ff391c8-d620-4c25-a915-9963ac2243e6";
 
 const QUIVONG_API_BASE = (process.env.QUIVONG_API_BASE || "https://api.quivong.com").replace(/\/+$/, "");
+const QUIVONG_PUBLIC_KEY = (process.env.QUIVONG_PUBLIC_KEY || "").trim();
 const QUIVONG_SECRET_KEY = (process.env.QUIVONG_SECRET_KEY || "").trim();
-const QUIVONG_VA_ENDPOINT_PATH = process.env.QUIVONG_VA_ENDPOINT_PATH || "/v1/virtual-accounts";
+const QUIVONG_BUSINESS_ID = (process.env.QUIVONG_BUSINESS_ID || "").trim();
+const QUIVONG_VA_ENDPOINT_PATH =
+  process.env.QUIVONG_VA_ENDPOINT_PATH || "/api/v1/public/virtual-accounts";
+const QUIVONG_ALLOWED_BANKS = new Set(["palmpay", "moniepoint", "wema", "sterling", "fidelity"]);
+const QUIVONG_VA_BANKS = (process.env.QUIVONG_VA_BANKS || "palmpay,moniepoint,wema")
+  .split(",")
+  .map((s) => s.trim().toLowerCase())
+  .filter((s) => QUIVONG_ALLOWED_BANKS.has(s));
+if (QUIVONG_VA_BANKS.length === 0) QUIVONG_VA_BANKS.push("palmpay");
+
+const QUIVONG_BANK_LABELS = {
+  palmpay: "PalmPay",
+  moniepoint: "Moniepoint MFB",
+  wema: "Wema Bank",
+  sterling: "Sterling Bank",
+  fidelity: "Fidelity Bank",
+};
+
+function formatQuivongBankName(raw) {
+  const clean = String(raw || "").trim();
+  const mapped = QUIVONG_BANK_LABELS[clean.toLowerCase()];
+  if (mapped) return mapped;
+  return clean ? clean.charAt(0).toUpperCase() + clean.slice(1) : "Virtual Bank";
+}
 
 const VTU_API_BASE = (process.env.VTU_API_BASE || "").trim().replace(/\/+$/, "");
 const VTU_API_KEY = (process.env.VTU_API_KEY || "").trim();
@@ -215,7 +239,12 @@ app.get("/health", (_req, res) => {
   res.json({
     ok: true,
     service: "baqeer-smartx-payments-backend",
-    quivongConfigured: Boolean(QUIVONG_SECRET_KEY),
+    quivongConfigured: Boolean(QUIVONG_PUBLIC_KEY && QUIVONG_SECRET_KEY && QUIVONG_BUSINESS_ID),
+    quivongHasPublicKey: Boolean(QUIVONG_PUBLIC_KEY),
+    quivongHasSecretKey: Boolean(QUIVONG_SECRET_KEY),
+    quivongHasBusinessId: Boolean(QUIVONG_BUSINESS_ID),
+    vaEndpointPath: QUIVONG_VA_ENDPOINT_PATH,
+    vaBanks: QUIVONG_VA_BANKS,
     vtuConfigured: Boolean(VTU_API_BASE && VTU_API_KEY),
     databaseId: FIRESTORE_DATABASE_ID,
   });
@@ -261,41 +290,70 @@ app.post(
         data.virtualAccountNumber ||
         ""
     ).trim();
+    const customerEmail = String(
+      data.customer_email || data.customerEmail || data.email || ""
+    )
+      .trim()
+      .toLowerCase();
+    const idempotencyKey = String(
+      req.headers["x-quivong-idempotency-key"] || ""
+    )
+      .trim()
+      .slice(0, 128);
     const reference = String(
-      data.reference || data.transactionReference || data.tx_ref || payload.id || ""
+      data.reference ||
+        data.transactionReference ||
+        data.tx_ref ||
+        idempotencyKey ||
+        payload.id ||
+        ""
     )
       .trim()
       .slice(0, 128);
     const amountRaw = Number(data.amount ?? data.amountNgn ?? data.settledAmount ?? 0);
     const amountNgn = Math.round(amountRaw);
+    const dedupKey = idempotencyKey || reference;
 
-    if (!accountNumber || !reference || !Number.isFinite(amountNgn) || amountNgn <= 0) {
+    if ((!accountNumber && !customerEmail) || !dedupKey || !Number.isFinite(amountNgn) || amountNgn <= 0) {
       return res.status(400).json({
         success: false,
-        message: "Webhook missing valid accountNumber, reference, or positive amount.",
+        message: "Webhook missing account_number/customer_email, reference, or positive amount.",
       });
     }
 
     try {
-      const safeWebhookId = crypto.createHash("sha256").update(reference).digest("hex").slice(0, 40);
+      const safeWebhookId = crypto.createHash("sha256").update(dedupKey).digest("hex").slice(0, 40);
       const webhookDocRef = db.collection("processed_webhooks").doc(`qv_${safeWebhookId}`);
 
-      // Lookup wallet owner by dedicated virtual account number
-      const walletQuery = await db
-        .collection("wallets")
-        .where("vaAccountNumber", "==", accountNumber)
-        .limit(1)
-        .get();
+      // Match wallet by dedicated virtual account number first, fallback to customer_email
+      // (QuivoNg payment.received webhook payloads include data.customer_email)
+      let walletDoc = null;
+      if (accountNumber) {
+        const byAccount = await db
+          .collection("wallets")
+          .where("vaAccountNumber", "==", accountNumber)
+          .limit(1)
+          .get();
+        if (!byAccount.empty) walletDoc = byAccount.docs[0];
+      }
+      if (!walletDoc && customerEmail) {
+        const byEmail = await db
+          .collection("wallets")
+          .where("userEmail", "==", customerEmail)
+          .limit(1)
+          .get();
+        if (!byEmail.empty) walletDoc = byEmail.docs[0];
+      }
 
-      if (walletQuery.empty) {
+      if (!walletDoc) {
         return res.status(200).json({
           success: true,
           ignored: true,
-          reason: "No wallet matched virtual account number",
+          reason: "No wallet matched virtual account number or customer_email",
         });
       }
 
-      const walletRef = walletQuery.docs[0].ref;
+      const walletRef = walletDoc.ref;
       const result = await db.runTransaction(async (tx) => {
         const seen = await tx.get(webhookDocRef);
         if (seen.exists) {
@@ -326,6 +384,7 @@ app.post(
           updatedAt: FieldValue.serverTimestamp(),
         });
 
+        const labelRef = accountNumber || w.vaAccountNumber || customerEmail;
         const txId = newId("tx");
         tx.set(db.collection("wallet_transactions").doc(txId), {
           userId: w.userId,
@@ -336,7 +395,7 @@ app.post(
           balanceBeforeNgn: before,
           balanceAfterNgn: after,
           reference,
-          description: `QuivoNg Virtual Account deposit (${accountNumber})`.slice(0, 300),
+          description: `QuivoNg Virtual Account deposit (${labelRef})`.slice(0, 300),
           status: "COMPLETED",
           actorUid: "SYSTEM_QUIVONG",
           createdAt: FieldValue.serverTimestamp(),
@@ -379,10 +438,14 @@ app.use(express.json({ limit: "64kb" }));
 
 // --- 2. GENERATE / FETCH DEDICATED VIRTUAL ACCOUNT ---
 app.post("/wallet/virtual-account", requireActiveUser, async (req, res) => {
-  if (!QUIVONG_SECRET_KEY) {
+  const missing = [];
+  if (!QUIVONG_PUBLIC_KEY) missing.push("QUIVONG_PUBLIC_KEY");
+  if (!QUIVONG_SECRET_KEY) missing.push("QUIVONG_SECRET_KEY");
+  if (!QUIVONG_BUSINESS_ID) missing.push("QUIVONG_BUSINESS_ID");
+  if (missing.length > 0) {
     return res.status(503).json({
       success: false,
-      message: "QUIVONG_SECRET_KEY is not configured on the server yet.",
+      message: `Missing server env var(s): ${missing.join(", ")}.`,
     });
   }
 
@@ -392,9 +455,11 @@ app.post("/wallet/virtual-account", requireActiveUser, async (req, res) => {
   }
 
   const uid = req.user.uid;
-  const email = String(req.body.email || req.user.email || "").trim().slice(0, 160);
+  const email = String(req.body.email || req.user.email || "").trim().toLowerCase().slice(0, 160);
   const name = String(req.body.name || req.user.displayName || "Customer").trim().slice(0, 80);
   const phone = normalizePhone(req.body.phone || req.user.phone || "");
+  const idNumber = String(req.body.idNumber || "").trim().slice(0, 32);
+  const idType = String(req.body.idType || "").trim().toLowerCase().slice(0, 16);
 
   try {
     const walletRef = db.collection("wallets").doc(uid);
@@ -415,24 +480,32 @@ app.post("/wallet/virtual-account", requireActiveUser, async (req, res) => {
     }
 
     const qvRef = `BSMX_VA_${uid.slice(0, 16)}_${Date.now()}`;
+    const qvBody = {
+      business_id: QUIVONG_BUSINESS_ID,
+      banks: QUIVONG_VA_BANKS,
+      customer_name: name,
+      email,
+      phone,
+      currency: "NGN",
+    };
+    if (idNumber && idType) {
+      qvBody.id_number = idNumber;
+      qvBody.id_type = idType;
+    }
+
     const qvRes = await fetch(targetUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
-        Authorization: `Bearer ${QUIVONG_SECRET_KEY}`,
+        "X-Public-Key": QUIVONG_PUBLIC_KEY,
+        "X-Secret-Key": QUIVONG_SECRET_KEY,
       },
-      body: JSON.stringify({
-        email,
-        name,
-        phone,
-        reference: qvRef,
-        permanent: true,
-      }),
+      body: JSON.stringify(qvBody),
     });
 
     const qvJson = await qvRes.json().catch(() => ({}));
-    if (!qvRes.ok) {
+    if (!qvRes.ok || String(qvJson.status || "").toLowerCase() === "failed") {
       return res.status(502).json({
         success: false,
         message: qvJson.message || `QuivoNg rejected virtual account request (HTTP ${qvRes.status}).`,
@@ -440,15 +513,38 @@ app.post("/wallet/virtual-account", requireActiveUser, async (req, res) => {
     }
 
     const d = qvJson.data || qvJson;
-    const bankName = String(d.bankName || d.bank_name || d.bank || "").trim().slice(0, 80);
-    const accountNumber = String(d.accountNumber || d.account_number || "").trim().slice(0, 20);
-    const accountName = String(d.accountName || d.account_name || `BAQEER/${name}`).trim().slice(0, 120);
-    const reference = String(d.reference || d.va_reference || qvRef).trim().slice(0, 128);
+    const accounts = Array.isArray(d.accounts) ? d.accounts : [];
+    const primary =
+      accounts.find((a) => String(a.status || "").toLowerCase() === "active" && a.account_number) ||
+      accounts[0] ||
+      d;
 
-    if (!bankName || !/^\d{8,20}$/.test(accountNumber)) {
+    const bankName = formatQuivongBankName(
+      primary.bank_name || primary.bankName || primary.bank || ""
+    ).slice(0, 80);
+    const accountNumber = String(primary.account_number || primary.accountNumber || "")
+      .trim()
+      .slice(0, 20);
+    const accountName = String(
+      primary.account_name || primary.accountName || `BAQEER/${name}`
+    )
+      .trim()
+      .slice(0, 120);
+    const reference = String(primary.reference || primary.va_reference || qvRef)
+      .trim()
+      .slice(0, 128);
+
+    if (!/^\d{8,20}$/.test(accountNumber)) {
+      const firstErr =
+        Array.isArray(d.errors) && d.errors.length > 0
+          ? String(d.errors[0].message || d.errors[0].error || d.errors[0])
+          : "";
       return res.status(502).json({
         success: false,
-        message: "QuivoNg response did not include a valid bankName and accountNumber.",
+        message:
+          firstErr ||
+          qvJson.message ||
+          "QuivoNg response did not include a valid account_number.",
       });
     }
 

@@ -21,8 +21,12 @@ services:
         sync: false
       - key: QUIVONG_SECRET_KEY
         sync: false
+      - key: QUIVONG_BUSINESS_ID
+        sync: false
       - key: QUIVONG_VA_ENDPOINT_PATH
-        value: /v1/virtual-accounts
+        value: /api/v1/public/virtual-accounts
+      - key: QUIVONG_VA_BANKS
+        value: palmpay,moniepoint,wema
       - key: VTU_API_BASE
         sync: false
       - key: VTU_API_KEY

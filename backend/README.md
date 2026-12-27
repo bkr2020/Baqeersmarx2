@@ -13,9 +13,11 @@ This standalone Node.js backend belongs exclusively to the **Baqeer SmartX WiFi 
 Never put live secret keys inside the Android app or AI Studio Secrets. Put them in your backend server's **Environment Variables** (see `backend/.env.example`):
 
 1. **QuivoNg (Virtual Accounts & Deposit Webhooks)**
-   - `QUIVONG_PUBLIC_KEY`
-   - `QUIVONG_SECRET_KEY`
-   - `QUIVONG_VA_ENDPOINT_PATH` (confirm the exact virtual-account route in your QuivoNg dashboard API docs)
+   - `QUIVONG_PUBLIC_KEY` (`QVPK_...`)
+   - `QUIVONG_SECRET_KEY` (`QVSK_...`)
+   - `QUIVONG_BUSINESS_ID` (your approved Business ID from QuivoNg Business Dashboard, e.g. `QVO-XXXX`)
+   - `QUIVONG_VA_ENDPOINT_PATH=/api/v1/public/virtual-accounts` (official QuivoNg public virtual account endpoint)
+   - `QUIVONG_VA_BANKS=palmpay,moniepoint,wema` (supported: `palmpay`, `moniepoint`, `wema`, `sterling`, `fidelity`)
 2. **Data & Airtime (VTU Provider)**
    - `VTU_API_BASE` (HTTPS base URL of your Nigerian VTU provider)
    - `VTU_API_KEY`
