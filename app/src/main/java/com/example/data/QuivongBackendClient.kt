@@ -199,8 +199,8 @@ object QuivongBackendClient {
             }
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 15_000
-                readTimeout = 25_000
+                connectTimeout = 30_000
+                readTimeout = 65_000
                 doOutput = true
                 instanceFollowRedirects = false
                 setRequestProperty("Content-Type", "application/json")
