@@ -364,6 +364,7 @@ enum class WalletTxType(val label: String) {
     DEPOSIT("Wallet Funding"),
     DATA_PURCHASE("Data Purchase"),
     AIRTIME_PURCHASE("Airtime Purchase"),
+    VOUCHER_PURCHASE("WiFi Voucher Purchase"),
     REFUND("Refund");
 
     companion object {

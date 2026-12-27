@@ -41,13 +41,16 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.AccountStatus
+import com.example.data.SecurityLockStore
 import com.example.data.VoucherRepository
 import com.example.data.WalletRepository
 import com.example.data.signOutUser
 import com.example.ui.admin.AdminShell
 import com.example.ui.agent.AgentShell
 import com.example.ui.auth.AccountStatusGateScreen
+import com.example.ui.auth.AppPasswordUnlockScreen
 import com.example.ui.auth.AuthScreen
+import com.example.ui.auth.SecuritySetupScreen
 import com.example.ui.theme.BaqeerSmartXTheme
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.OnGold
@@ -114,6 +117,9 @@ private fun AuthenticatedRoot(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val lockStore = remember(context) { SecurityLockStore(context) }
+    var isAppUnlocked by remember(currentUserId) { mutableStateOf(false) }
+    var setupCompletedTick by remember(currentUserId) { mutableStateOf(0) }
 
     val sessionViewModel: SessionViewModel = viewModel(
         key = "session_$currentUserId",
@@ -205,6 +211,27 @@ private fun AuthenticatedRoot(
                 profile.parsedStatus == AccountStatus.PENDING -> {
                     AccountStatusGateScreen(profile = profile, isSuspended = false, onSignOut = performSignOut)
                 }
+                setupCompletedTick >= 0 && !lockStore.isSetupComplete(profile.userId) -> {
+                    SecuritySetupScreen(
+                        uid = profile.userId,
+                        userName = profile.displayName,
+                        lockStore = lockStore,
+                        onSetupComplete = {
+                            setupCompletedTick++
+                            isAppUnlocked = true
+                        },
+                        onSignOut = performSignOut
+                    )
+                }
+                !isAppUnlocked -> {
+                    AppPasswordUnlockScreen(
+                        uid = profile.userId,
+                        userName = profile.displayName,
+                        lockStore = lockStore,
+                        onUnlocked = { isAppUnlocked = true },
+                        onForgotPasswordReset = performSignOut
+                    )
+                }
                 profile.isAdminTier -> {
                     val adminVm: AdminViewModel = viewModel(
                         key = "admin_${profile.userId}_${profile.role}",
@@ -217,7 +244,12 @@ private fun AuthenticatedRoot(
                             }
                         }
                     )
-                    AdminShell(adminProfile = profile, viewModel = adminVm, onSignOut = performSignOut)
+                    AdminShell(
+                        adminProfile = profile,
+                        viewModel = adminVm,
+                        lockStore = lockStore,
+                        onSignOut = performSignOut
+                    )
                 }
                 else -> {
                     val agentVm: AgentViewModel = viewModel(
@@ -231,7 +263,12 @@ private fun AuthenticatedRoot(
                             }
                         }
                     )
-                    AgentShell(agentProfile = profile, viewModel = agentVm, onSignOut = performSignOut)
+                    AgentShell(
+                        agentProfile = profile,
+                        viewModel = agentVm,
+                        lockStore = lockStore,
+                        onSignOut = performSignOut
+                    )
                 }
             }
         }

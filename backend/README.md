@@ -5,6 +5,7 @@ This standalone Node.js backend belongs exclusively to the **Baqeer SmartX WiFi 
 - **QuivoNg Deposit Webhooks** (`POST /webhooks/quivong` — HMAC-SHA512 verified)
 - **Live Data Delivery** (`POST /vtu/data` — MTN, Airtel, Glo, 9mobile)
 - **Live Airtime Delivery** (`POST /vtu/airtime` — MTN, Airtel, Glo, 9mobile)
+- **Instant WiFi Voucher Checkout** (`POST /vouchers/purchase` — atomic wallet debit & voucher assignment)
 - **Health Check** (`GET /health`)
 
 ## Where to Put Your API Keys

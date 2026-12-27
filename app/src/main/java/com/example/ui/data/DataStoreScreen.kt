@@ -72,9 +72,11 @@ import com.example.data.DataOrderStatus
 import com.example.data.MobileNetwork
 import com.example.data.OrderType
 import com.example.data.PaymentMethod
+import com.example.data.SecurityLockStore
 import com.example.data.VirtualAccountStatus
 import com.example.data.WalletAccount
 import com.example.data.WalletTransaction
+import com.example.ui.auth.TransactionPinDialog
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.VaultCard
@@ -123,6 +125,8 @@ fun DataStoreScreen(
     walletTransactions: List<WalletTransaction>,
     allWallets: List<WalletAccount> = emptyList(),
     isAdmin: Boolean,
+    currentUserId: String,
+    lockStore: SecurityLockStore,
     onSubmitDataOrder: (bundle: DataBundle, phoneNumber: String, payWithWallet: Boolean) -> Unit,
     onSubmitAirtimeOrder: (network: MobileNetwork, phoneNumber: String, amountNgn: Long, payWithWallet: Boolean) -> Unit,
     onRequestVirtualAccount: () -> Unit,
@@ -143,6 +147,7 @@ fun DataStoreScreen(
 
     var confirmDataBundle by remember { mutableStateOf<DataBundle?>(null) }
     var confirmAirtime by remember { mutableStateOf(false) }
+    var pendingPinSummary by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     var processingOrder by remember { mutableStateOf<Pair<DataOrder, DataOrderStatus>?>(null) }
     var statusFilter by remember { mutableStateOf<DataOrderStatus?>(null) }
 
@@ -636,8 +641,14 @@ fun DataStoreScreen(
                         if (lacksFunds) {
                             confirmDataBundle = null
                             activeTab = 2
+                        } else if (payWithWallet) {
+                            confirmDataBundle = null
+                            pendingPinSummary = "Authorize ${formatNgnAmount(bundle.priceNgn)} for ${bundle.label} ($cleanPhone)" to {
+                                onSubmitDataOrder(bundle, cleanPhone, true)
+                                activeTab = 3
+                            }
                         } else {
-                            onSubmitDataOrder(bundle, cleanPhone, payWithWallet)
+                            onSubmitDataOrder(bundle, cleanPhone, false)
                             confirmDataBundle = null
                             activeTab = 3
                         }
@@ -680,8 +691,14 @@ fun DataStoreScreen(
                         if (lacksFunds) {
                             confirmAirtime = false
                             activeTab = 2
+                        } else if (payWithWallet) {
+                            confirmAirtime = false
+                            pendingPinSummary = "Authorize ${formatNgnAmount(airtimeAmount)} ${selectedNetwork.displayName} Airtime ($cleanPhone)" to {
+                                onSubmitAirtimeOrder(selectedNetwork, cleanPhone, airtimeAmount, true)
+                                activeTab = 3
+                            }
                         } else {
-                            onSubmitAirtimeOrder(selectedNetwork, cleanPhone, airtimeAmount, payWithWallet)
+                            onSubmitAirtimeOrder(selectedNetwork, cleanPhone, airtimeAmount, false)
                             confirmAirtime = false
                             activeTab = 3
                         }
@@ -736,6 +753,21 @@ fun DataStoreScreen(
             dismissButton = {
                 TextButton(onClick = { processingOrder = null }) { Text("Cancel", color = TextSecondary) }
             }
+        )
+    }
+
+    // Transaction PIN verification before wallet-paid Data or Airtime purchases
+    pendingPinSummary?.let { (summary, action) ->
+        TransactionPinDialog(
+            uid = currentUserId,
+            lockStore = lockStore,
+            title = "Enter Transaction PIN",
+            summary = summary,
+            onConfirmed = {
+                pendingPinSummary = null
+                action()
+            },
+            onDismiss = { pendingPinSummary = null }
         )
     }
 }

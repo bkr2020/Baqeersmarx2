@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.AppNotification
 import com.example.data.DataBundle
 import com.example.data.DataOrder
+import com.example.data.DeliveredVoucherItem
 import com.example.data.MobileNetwork
 import com.example.data.OrderType
 import com.example.data.UserProfile
@@ -45,10 +46,21 @@ class AgentViewModel(
     private val _actionState = MutableStateFlow(AgentActionState())
     val actionState: StateFlow<AgentActionState> = _actionState.asStateFlow()
 
+    private val _deliveredVouchers = MutableStateFlow<List<DeliveredVoucherItem>>(emptyList())
+    val deliveredVouchers: StateFlow<List<DeliveredVoucherItem>> = _deliveredVouchers.asStateFlow()
+
     init {
         viewModelScope.launch {
-            walletRepository.ensureWalletExists(agentProfile)
+            walletRepository.autoProvisionVirtualAccountIfNeeded(agentProfile)
         }
+    }
+
+    fun clearDeliveredVouchers() {
+        _deliveredVouchers.value = emptyList()
+    }
+
+    fun showSecurityNotice(text: String) {
+        _actionState.update { it.copy(message = AdminUiMessage(text)) }
     }
 
     private fun <T> Flow<List<T>>.asSafeStateFlow(): StateFlow<List<T>> =
@@ -100,6 +112,29 @@ class AgentViewModel(
                     it.copy(
                         isBusy = false,
                         message = AdminUiMessage(friendlyErrorMessage(err, "Request failed."), isError = true)
+                    )
+                }
+            }
+        }
+    }
+
+    fun purchaseVoucherInstant(plan: VoucherPlan, quantity: Int) {
+        viewModelScope.launch {
+            _actionState.update { it.copy(isBusy = true) }
+            val res = walletRepository.purchaseVoucherInstant(agentProfile, plan, quantity)
+            res.onSuccess { response ->
+                _deliveredVouchers.value = response.vouchers
+                _actionState.update {
+                    it.copy(
+                        isBusy = false,
+                        message = AdminUiMessage(response.message)
+                    )
+                }
+            }.onFailure { err ->
+                _actionState.update {
+                    it.copy(
+                        isBusy = false,
+                        message = AdminUiMessage(friendlyErrorMessage(err, "Instant voucher purchase failed."), isError = true)
                     )
                 }
             }

@@ -23,6 +23,21 @@ data class VtuVendResponse(
     val message: String
 )
 
+data class DeliveredVoucherItem(
+    val id: String,
+    val code: String,
+    val planName: String,
+    val durationHours: Long
+)
+
+data class VoucherPurchaseResponse(
+    val requestId: String,
+    val totalPriceNgn: Long,
+    val balanceAfterNgn: Long,
+    val vouchers: List<DeliveredVoucherItem>,
+    val message: String
+)
+
 /**
  * Secure HTTPS client for the merchant's backend proxy (which holds QUIVONG_SECRET_KEY
  * and VTU provider credentials strictly server-side and verifies X-quivong-Signature webhooks).
@@ -119,6 +134,51 @@ object QuivongBackendClient {
         }
         postJson("$base/vtu/airtime", firebaseIdToken, payload).mapCatching { json ->
             parseVendResponse(json)
+        }
+    }
+
+    suspend fun purchaseVoucherWithWallet(
+        firebaseIdToken: String,
+        planId: String,
+        quantity: Int
+    ): Result<VoucherPurchaseResponse> = withContext(Dispatchers.IO) {
+        val base = baseUrl()
+        if (base.isEmpty()) {
+            return@withContext Result.failure(
+                IllegalStateException("Live payments backend is not configured yet.")
+            )
+        }
+        val payload = JSONObject().apply {
+            put("planId", planId)
+            put("quantity", quantity)
+        }
+        postJson("$base/vouchers/purchase", firebaseIdToken, payload).mapCatching { json ->
+            val arr = json.optJSONArray("vouchers")
+            val delivered = buildList {
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val code = obj.optString("code")
+                        if (code.isNotBlank()) {
+                            add(
+                                DeliveredVoucherItem(
+                                    id = obj.optString("id"),
+                                    code = code,
+                                    planName = obj.optString("planName"),
+                                    durationHours = obj.optLong("durationHours", 24L)
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            VoucherPurchaseResponse(
+                requestId = json.optString("requestId"),
+                totalPriceNgn = json.optLong("totalPriceNgn", 0L),
+                balanceAfterNgn = json.optLong("balanceAfterNgn", 0L),
+                vouchers = delivered,
+                message = json.optString("message").ifBlank { "${delivered.size} voucher(s) delivered instantly!" }
+            )
         }
     }
 

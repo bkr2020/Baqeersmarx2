@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.SecurityLockStore
 import com.example.data.UserProfile
 import com.example.ui.auth.NotificationsSheet
 import com.example.ui.components.FeedbackBanner
@@ -77,6 +78,7 @@ private enum class AgentTab(
 fun AgentShell(
     agentProfile: UserProfile,
     viewModel: AgentViewModel,
+    lockStore: SecurityLockStore,
     onSignOut: () -> Unit
 ) {
     var currentTab by remember { mutableStateOf(AgentTab.DASHBOARD) }
@@ -90,6 +92,7 @@ fun AgentShell(
     val myWallet by viewModel.myWallet.collectAsStateWithLifecycle()
     val myWalletTransactions by viewModel.myWalletTransactions.collectAsStateWithLifecycle()
     val notifications by viewModel.notifications.collectAsStateWithLifecycle()
+    val deliveredVouchers by viewModel.deliveredVouchers.collectAsStateWithLifecycle()
     val actionState by viewModel.actionState.collectAsStateWithLifecycle()
 
     val unreadNotif = notifications.count { !it.read }
@@ -204,6 +207,12 @@ fun AgentShell(
                                 plans = plans,
                                 myVouchers = myVouchers,
                                 myRequests = myRequests,
+                                walletBalanceNgn = myWallet?.balanceNgn ?: 0L,
+                                lockStore = lockStore,
+                                deliveredVouchers = deliveredVouchers,
+                                onDismissDeliveredVouchers = viewModel::clearDeliveredVouchers,
+                                onOpenWallet = { currentTab = AgentTab.DATA },
+                                onInstantPurchaseVoucher = viewModel::purchaseVoucherInstant,
                                 onSubmitRequest = viewModel::submitRequest
                             )
                             AgentTab.VOUCHERS -> AgentVouchersScreen(
@@ -218,6 +227,8 @@ fun AgentShell(
                                 ownWallet = myWallet,
                                 walletTransactions = myWalletTransactions,
                                 isAdmin = false,
+                                currentUserId = agentProfile.userId,
+                                lockStore = lockStore,
                                 onSubmitDataOrder = viewModel::submitDataOrder,
                                 onSubmitAirtimeOrder = viewModel::submitAirtimeOrder,
                                 onRequestVirtualAccount = viewModel::requestVirtualAccount
@@ -225,6 +236,8 @@ fun AgentShell(
                             AgentTab.ACCOUNT -> AgentHistoryAccountScreen(
                                 profile = agentProfile,
                                 events = myEvents,
+                                lockStore = lockStore,
+                                onSecurityMessage = viewModel::showSecurityNotice,
                                 onSaveProfile = viewModel::updateProfile,
                                 onSignOut = onSignOut
                             )

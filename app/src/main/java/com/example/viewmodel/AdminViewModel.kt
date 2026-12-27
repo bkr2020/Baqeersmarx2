@@ -77,7 +77,7 @@ class AdminViewModel(
 
     init {
         viewModelScope.launch {
-            walletRepository.ensureWalletExists(adminProfile)
+            walletRepository.autoProvisionVirtualAccountIfNeeded(adminProfile)
         }
     }
 

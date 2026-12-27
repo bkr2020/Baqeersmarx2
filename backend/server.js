@@ -704,6 +704,211 @@ app.post("/vtu/airtime", requireActiveUser, (req, res) =>
   handleVtuFulfillment(req, res, "AIRTIME")
 );
 
+// --- 4. INSTANT ATOMIC WIFI VOUCHER PURCHASE FROM WALLET ---
+app.post("/vouchers/purchase", requireActiveUser, async (req, res) => {
+  const planId = String(req.body.planId || "").trim();
+  const quantity = Math.floor(Number(req.body.quantity || 0));
+
+  if (!VALID_DOC_ID.test(planId)) {
+    return res.status(400).json({ success: false, message: "Invalid planId." });
+  }
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 50) {
+    return res.status(400).json({ success: false, message: "Quantity must be between 1 and 50." });
+  }
+
+  const uid = req.user.uid;
+  const userName = String(req.user.displayName || "User").slice(0, 80);
+  const userEmail = String(req.user.email || "").slice(0, 160);
+  const dateKey = new Date().toISOString().slice(0, 10);
+
+  const planRef = db.collection("voucher_plans").doc(planId);
+  const walletRef = db.collection("wallets").doc(uid);
+  const userRef = db.collection("users").doc(uid);
+
+  try {
+    const outcome = await db.runTransaction(async (tx) => {
+      const planSnap = await tx.get(planRef);
+      if (!planSnap.exists || planSnap.data().active === false) {
+        return { errorStatus: 404, message: "Selected WiFi voucher plan is not available." };
+      }
+      const plan = planSnap.data();
+      const unitPrice = Math.round(Number(plan.unitPrice || 0));
+      if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
+        return { errorStatus: 400, message: "Voucher plan price is not configured." };
+      }
+      const totalPriceNgn = unitPrice * quantity;
+
+      const walletSnap = await tx.get(walletRef);
+      const balanceBefore = walletSnap.exists ? Number(walletSnap.data().balanceNgn || 0) : 0;
+      const spentBefore = walletSnap.exists ? Number(walletSnap.data().totalSpentNgn || 0) : 0;
+      if (!walletSnap.exists || balanceBefore < totalPriceNgn) {
+        return {
+          errorStatus: 402,
+          message: `Insufficient wallet balance (₦${balanceBefore.toLocaleString("en-NG")} available, ₦${totalPriceNgn.toLocaleString("en-NG")} needed).`,
+        };
+      }
+
+      const availQuery = db
+        .collection("vouchers")
+        .where("planId", "==", planId)
+        .where("status", "==", "AVAILABLE")
+        .limit(quantity);
+      const availSnap = await tx.get(availQuery);
+
+      if (availSnap.size < quantity) {
+        return {
+          errorStatus: 409,
+          message: `Insufficient voucher stock (${availSnap.size} available, ${quantity} requested). No money was deducted.`,
+        };
+      }
+
+      const userSnap = await tx.get(userRef);
+      const prevAssigned = userSnap.exists ? Number(userSnap.data().totalAssigned || 0) : 0;
+
+      const requestId = newId("req");
+      const txId = newId("tx");
+      const balanceAfter = balanceBefore - totalPriceNgn;
+      const assignedVouchers = [];
+
+      tx.update(walletRef, {
+        balanceNgn: balanceAfter,
+        totalSpentNgn: spentBefore + totalPriceNgn,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+
+      availSnap.docs.forEach((docSnap) => {
+        const v = docSnap.data();
+        tx.update(docSnap.ref, {
+          status: "ASSIGNED",
+          assignedToAgentId: uid,
+          assignedToAgentName: userName,
+          assignedRequestId: requestId,
+          assignedDateKey: dateKey,
+          assignedAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        assignedVouchers.push({
+          id: docSnap.id,
+          code: String(v.code || ""),
+          planName: String(plan.name || v.planName || ""),
+          durationHours: Number(plan.durationHours || v.durationHours || 24),
+        });
+      });
+
+      tx.update(planRef, {
+        availableCount: Math.max(0, Number(plan.availableCount || 0) - quantity),
+        assignedCount: Number(plan.assignedCount || 0) + quantity,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+
+      if (userSnap.exists) {
+        tx.update(userRef, {
+          totalAssigned: prevAssigned + quantity,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      }
+
+      tx.set(db.collection("voucher_requests").doc(requestId), {
+        agentId: uid,
+        agentName: userName,
+        agentEmail: userEmail,
+        planId,
+        planName: String(plan.name || ""),
+        durationHours: Number(plan.durationHours || 24),
+        quantityRequested: quantity,
+        quantityAssigned: quantity,
+        status: "APPROVED",
+        note: "Instant purchase via Wallet balance",
+        adminNote: `Auto-fulfilled from wallet (₦${totalPriceNgn.toLocaleString("en-NG")})`.slice(0, 300),
+        reviewedByUid: "SYSTEM_WALLET",
+        reviewedByName: "Instant Wallet Checkout",
+        reviewedAt: FieldValue.serverTimestamp(),
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+
+      tx.set(db.collection("wallet_transactions").doc(txId), {
+        userId: uid,
+        userName,
+        type: "VOUCHER_PURCHASE",
+        direction: "DEBIT",
+        amountNgn: totalPriceNgn,
+        balanceBeforeNgn: balanceBefore,
+        balanceAfterNgn: balanceAfter,
+        reference: requestId,
+        description: `Instant ${quantity}x ${plan.name} WiFi Voucher`.slice(0, 300),
+        status: "COMPLETED",
+        actorUid: uid,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+
+      tx.set(db.collection("voucher_events").doc(newId("evt")), {
+        planId,
+        planName: String(plan.name || ""),
+        eventType: "REQUEST_APPROVED",
+        actorUid: "SYSTEM_WALLET",
+        actorName: "Instant Wallet Checkout",
+        actorRole: "SYSTEM",
+        agentId: uid,
+        agentName: userName,
+        requestId,
+        quantity,
+        dateKey,
+        details: `Auto-assigned ${quantity}x ${plan.name} voucher(s) paid from wallet (₦${totalPriceNgn})`.slice(0, 300),
+        createdAt: FieldValue.serverTimestamp(),
+      });
+
+      tx.set(db.collection("notifications").doc(newId("ntf")), {
+        recipientUid: uid,
+        title: "WiFi Voucher Delivered",
+        message: `${quantity}x ${plan.name} delivered instantly! ₦${totalPriceNgn.toLocaleString("en-NG")} deducted from your wallet.`.slice(0, 300),
+        type: "REQUEST_APPROVED",
+        read: false,
+        referenceId: requestId,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+
+      tx.set(db.collection("audit_logs").doc(newId("log")), {
+        actorUid: uid,
+        actorName: userName,
+        actorRole: req.user.role,
+        action: "INSTANT_VOUCHER_PURCHASE",
+        targetType: "VOUCHER_REQUEST",
+        targetId: requestId,
+        details: `Auto-delivered ${quantity}x ${plan.name} for ₦${totalPriceNgn} from wallet`.slice(0, 400),
+        createdAt: FieldValue.serverTimestamp(),
+      });
+
+      return {
+        errorStatus: 0,
+        requestId,
+        totalPriceNgn,
+        balanceAfterNgn: balanceAfter,
+        vouchers: assignedVouchers,
+      };
+    });
+
+    if (outcome.errorStatus) {
+      return res.status(outcome.errorStatus).json({
+        success: false,
+        message: outcome.message,
+      });
+    }
+
+    return res.json({
+      success: true,
+      requestId: outcome.requestId,
+      totalPriceNgn: outcome.totalPriceNgn,
+      balanceAfterNgn: outcome.balanceAfterNgn,
+      vouchers: outcome.vouchers,
+      message: `${quantity} voucher(s) delivered instantly!`,
+    });
+  } catch (err) {
+    console.error("[Voucher Purchase Error]", err.message);
+    return res.status(500).json({ success: false, message: "Could not complete voucher purchase." });
+  }
+});
+
 // --- ERROR HANDLER ---
 app.use((err, _req, res, _next) => {
   if (err && err.message === "Origin not allowed by CORS policy") {

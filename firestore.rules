@@ -210,7 +210,7 @@ service cloud.firestore {
     function isValidWalletTransaction(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80 &&
-             data.type in ['DEPOSIT', 'DATA_PURCHASE', 'AIRTIME_PURCHASE', 'REFUND'] &&
+             data.type in ['DEPOSIT', 'DATA_PURCHASE', 'AIRTIME_PURCHASE', 'VOUCHER_PURCHASE', 'REFUND'] &&
              data.direction in ['CREDIT', 'DEBIT'] &&
              data.amountNgn is int && data.amountNgn > 0 && data.amountNgn <= 10000000 &&
              data.balanceBeforeNgn is int && data.balanceBeforeNgn >= 0 &&
@@ -566,7 +566,7 @@ service cloud.firestore {
                          (hasActiveUserDoc() &&
                           incoming().userId == request.auth.uid &&
                           incoming().direction == 'DEBIT' &&
-                          incoming().type in ['DATA_PURCHASE', 'AIRTIME_PURCHASE'] &&
+                          incoming().type in ['DATA_PURCHASE', 'AIRTIME_PURCHASE', 'VOUCHER_PURCHASE'] &&
                           incoming().balanceAfterNgn == incoming().balanceBeforeNgn - incoming().amountNgn)
                        );
 

@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.DataOrderStatus
 import com.example.data.RequestStatus
+import com.example.data.SecurityLockStore
 import com.example.data.UserProfile
 import com.example.ui.auth.NotificationsSheet
 import com.example.ui.components.FeedbackBanner
@@ -85,6 +86,7 @@ private enum class AdminTab(
 fun AdminShell(
     adminProfile: UserProfile,
     viewModel: AdminViewModel,
+    lockStore: SecurityLockStore,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -240,6 +242,8 @@ fun AdminShell(
                                 walletTransactions = walletTransactions,
                                 allWallets = allWallets,
                                 isAdmin = true,
+                                currentUserId = adminProfile.userId,
+                                lockStore = lockStore,
                                 onSubmitDataOrder = viewModel::submitDataOrder,
                                 onSubmitAirtimeOrder = viewModel::submitAirtimeOrder,
                                 onRequestVirtualAccount = viewModel::requestVirtualAccount,

@@ -755,6 +755,24 @@ test("Wallets & immutable ledger: zero self-credit, owner debit-only, Admin cred
     agentA.collection("wallet_transactions").where("userId", "==", AGENT_A_UID).get()
   );
 
+  // Owner can record valid VOUCHER_PURCHASE debit with matching math
+  await assertSucceeds(
+    agentA.collection("wallet_transactions").doc("tx_vch_buy_1").set({
+      userId: AGENT_A_UID,
+      userName: "Agent Alpha",
+      type: "VOUCHER_PURCHASE",
+      direction: "DEBIT",
+      amountNgn: 500,
+      balanceBeforeNgn: 4500,
+      balanceAfterNgn: 4000,
+      reference: "req_instant_1",
+      description: "Instant 1x 14 Hours WiFi Voucher",
+      status: "COMPLETED",
+      actorUid: AGENT_A_UID,
+      createdAt: pastDate(2500),
+    })
+  );
+
   // Admin can refund rejected order
   await assertSucceeds(
     admin.collection("wallets").doc(AGENT_A_UID).update({

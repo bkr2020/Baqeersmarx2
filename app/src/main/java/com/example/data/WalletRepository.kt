@@ -140,6 +140,64 @@ class WalletRepository(
     }
 
     /**
+     * Automatically provisions a dedicated QuivoNg virtual account on login when the live
+     * payments backend is configured, eliminating manual Admin account assignment.
+     */
+    suspend fun autoProvisionVirtualAccountIfNeeded(profile: UserProfile) {
+        val uid = auth.currentUser?.uid ?: return
+        if (profile.parsedStatus != AccountStatus.ACTIVE) return
+        ensureWalletExists(profile)
+        if (!QuivongBackendClient.isConfigured()) return
+        try {
+            val snap = db.collection("wallets").document(uid).get().await()
+            val vaStatus = snap.getString("vaStatus") ?: VirtualAccountStatus.NONE.name
+            val vaNumber = snap.getString("vaAccountNumber").orEmpty()
+            if (vaStatus != VirtualAccountStatus.ACTIVE.name || vaNumber.isBlank()) {
+                requestVirtualAccount(profile)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Silent retry on next open or manual tap
+        }
+    }
+
+    /**
+     * Atomically purchases WiFi voucher(s) using wallet balance via the live backend server.
+     */
+    suspend fun purchaseVoucherInstant(
+        profile: UserProfile,
+        plan: VoucherPlan,
+        quantity: Int
+    ): Result<VoucherPurchaseResponse> {
+        try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
+        if (profile.parsedStatus != AccountStatus.ACTIVE) {
+            return Result.failure(IllegalStateException("Your account must be active to purchase vouchers."))
+        }
+        if (quantity !in 1..50) {
+            return Result.failure(IllegalArgumentException("Enter a quantity between 1 and 50."))
+        }
+        if (!QuivongBackendClient.isConfigured()) {
+            return Result.failure(
+                IllegalStateException("Instant wallet voucher checkout activates automatically once PAYMENTS_BACKEND_URL is configured. You can still submit a PENDING request for Admin approval.")
+            )
+        }
+        return try {
+            val idToken = auth.currentUser?.getIdToken(false)?.await()?.token
+                ?: return Result.failure(IllegalStateException("Unable to verify login token."))
+            QuivongBackendClient.purchaseVoucherWithWallet(
+                firebaseIdToken = idToken,
+                planId = plan.id,
+                quantity = quantity
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
      * Requests a dedicated QuivoNg virtual account.
      * - If PAYMENTS_BACKEND_URL is configured, calls the merchant's HTTPS proxy with Firebase ID token.
      * - Otherwise submits a real REQUESTED status in Firestore for the Admin to assign a real virtual account.
