@@ -57,6 +57,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.QuivongBackendClient
@@ -212,6 +213,7 @@ fun WalletSectionContent(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -222,11 +224,14 @@ fun WalletSectionContent(
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
-                            text = "Dedicated Virtual Account",
+                            text = "Virtual Account",
                             style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
+                    Spacer(Modifier.width(8.dp))
                     val (fg, bg) = when (vaStatus) {
                         VirtualAccountStatus.ACTIVE -> SuccessEmerald to SuccessContainer
                         VirtualAccountStatus.REQUESTED -> WarningAmber to WarningContainer
@@ -309,10 +314,27 @@ fun WalletSectionContent(
 
                     VirtualAccountStatus.REQUESTED -> {
                         Text(
-                            text = "Your dedicated virtual account request is pending. Once assigned by Admin or your QuivoNg backend server, your bank account number will appear here.",
+                            text = if (backendReady)
+                                "Ready to auto-generate your dedicated QuivoNg bank account. Tap below to issue your account number now."
+                            else
+                                "Automatic account generation is waiting for PAYMENTS_BACKEND_URL to be connected in AI Studio Secrets (with your deployed backend/ server holding QUIVONG_SECRET_KEY).",
                             style = MaterialTheme.typography.bodySmall,
                             color = WarningAmber
                         )
+                        Spacer(Modifier.height(12.dp))
+                        Button(
+                            onClick = onRequestVirtualAccount,
+                            colors = ButtonDefaults.buttonColors(containerColor = RoyalGold, contentColor = OnGold),
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("retry_virtual_account_button")
+                        ) {
+                            Icon(Icons.Outlined.AccountBalance, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (backendReady) "Generate Account Number Now" else "Check Account Status",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
 
                     VirtualAccountStatus.NONE -> {

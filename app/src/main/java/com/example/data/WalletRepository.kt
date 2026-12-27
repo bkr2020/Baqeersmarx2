@@ -246,7 +246,7 @@ class WalletRepository(
                 return Result.success("Your virtual account is already active.")
             }
             if (currentStatus == VirtualAccountStatus.REQUESTED.name) {
-                return Result.success("Your virtual account request is already pending Admin assignment.")
+                return Result.success("Waiting for PAYMENTS_BACKEND_URL to be connected in AI Studio Secrets to auto-generate your QuivoNg account.")
             }
 
             val wb = db.batch()
@@ -283,7 +283,7 @@ class WalletRepository(
                 )
             )
             wb.commit().await()
-            Result.success("Virtual account request submitted! Admin will assign your dedicated account number.")
+            Result.success("Request saved. Connect PAYMENTS_BACKEND_URL in AI Studio Secrets so QuivoNg issues your account number automatically.")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
