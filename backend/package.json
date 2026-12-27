@@ -1,0 +1,21 @@
+{
+  "name": "baqeer-smartx-payments-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Secure Node.js payments & VTU backend for Baqeer SmartX WiFi Voucher Store (QuivoNg Virtual Accounts, Webhooks, Airtime & Data).",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "check": "node --check server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "firebase-admin": "^13.0.2",
+    "helmet": "^8.0.0"
+  }
+}

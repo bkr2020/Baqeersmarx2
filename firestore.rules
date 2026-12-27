@@ -1,0 +1,576 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Default-deny catch-all safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPER PRIMITIVES ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+
+    function isBootstrappedSuperAdmin() {
+      return isSignedIn() &&
+             'email' in request.auth.token &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email == 'bkrlawal4@gmail.com' &&
+             request.auth.token.email_verified == true;
+    }
+
+    function userDocPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function hasActiveUserDoc() {
+      return isSignedIn() &&
+             exists(userDocPath()) &&
+             get(userDocPath()).data.status == 'ACTIVE';
+    }
+
+    function isSuperAdmin() {
+      return isBootstrappedSuperAdmin() ||
+             (hasActiveUserDoc() && get(userDocPath()).data.role == 'SUPER_ADMIN');
+    }
+
+    function isAdmin() {
+      return isSuperAdmin() ||
+             (hasActiveUserDoc() && get(userDocPath()).data.role == 'ADMIN');
+    }
+
+    function isActiveAgent() {
+      return hasActiveUserDoc() && get(userDocPath()).data.role == 'AGENT';
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- SCHEMA VALIDATION BLUEPRINTS ---
+    function isValidUser(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+             (!('branch' in data) || (data.branch is string && data.branch.size() <= 60)) &&
+             data.role in ['SUPER_ADMIN', 'ADMIN', 'AGENT'] &&
+             data.status in ['ACTIVE', 'SUSPENDED', 'PENDING'] &&
+             data.totalAssigned is int && data.totalAssigned >= 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAgentInvite(data) {
+      return data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+             (!('branch' in data) || (data.branch is string && data.branch.size() <= 60)) &&
+             data.role in ['AGENT', 'ADMIN'] &&
+             data.status in ['INVITED', 'CLAIMED', 'REVOKED'] &&
+             data.invitedByUid is string && data.invitedByUid.size() >= 1 && data.invitedByUid.size() <= 128 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidVoucherPlan(data) {
+      return data.planCode is string && data.planCode.size() >= 1 && data.planCode.size() <= 20 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             data.durationHours is int && data.durationHours > 0 && data.durationHours <= 720 &&
+             data.unitPrice is number && data.unitPrice >= 0 &&
+             data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 10 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 200)) &&
+             data.active is bool &&
+             data.availableCount is int && data.availableCount >= 0 &&
+             data.assignedCount is int && data.assignedCount >= 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidVoucher(data) {
+      return data.code is string && data.code.size() >= 4 && data.code.size() <= 64 &&
+             data.planId is string && data.planId.size() >= 1 && data.planId.size() <= 128 &&
+             data.planName is string && data.planName.size() >= 1 && data.planName.size() <= 60 &&
+             data.durationHours is int && data.durationHours > 0 &&
+             data.uploadBatchId is string && data.uploadBatchId.size() >= 1 && data.uploadBatchId.size() <= 128 &&
+             data.status in ['AVAILABLE', 'ASSIGNED', 'WORKING', 'NOT_WORKING'] &&
+             data.assignedToAgentId is string && data.assignedToAgentId.size() <= 128 &&
+             data.assignedToAgentName is string && data.assignedToAgentName.size() <= 80 &&
+             data.assignedRequestId is string && data.assignedRequestId.size() <= 128 &&
+             data.assignedDateKey is string && data.assignedDateKey.size() <= 20 &&
+             (!('issueNote' in data) || (data.issueNote is string && data.issueNote.size() <= 240)) &&
+             (!('assignedAt' in data) || isValidTimestamp(data.assignedAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidVoucherRequest(data) {
+      return data.agentId is string && data.agentId.size() >= 1 && data.agentId.size() <= 128 &&
+             data.agentName is string && data.agentName.size() >= 1 && data.agentName.size() <= 80 &&
+             data.agentEmail is string && data.agentEmail.size() >= 3 && data.agentEmail.size() <= 160 &&
+             data.planId is string && data.planId.size() >= 1 && data.planId.size() <= 128 &&
+             data.planName is string && data.planName.size() >= 1 && data.planName.size() <= 60 &&
+             data.durationHours is int && data.durationHours > 0 &&
+             data.quantityRequested is int && data.quantityRequested >= 1 && data.quantityRequested <= 250 &&
+             data.quantityAssigned is int && data.quantityAssigned >= 0 && data.quantityAssigned <= 250 &&
+             data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 300)) &&
+             (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 300)) &&
+             (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid.size() <= 128)) &&
+             (!('reviewedByName' in data) || (data.reviewedByName is string && data.reviewedByName.size() <= 80)) &&
+             (!('reviewedAt' in data) || isValidTimestamp(data.reviewedAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidVoucherEvent(data) {
+      return (!('voucherId' in data) || (data.voucherId is string && data.voucherId.size() <= 128)) &&
+             (!('voucherCode' in data) || (data.voucherCode is string && data.voucherCode.size() <= 64)) &&
+             data.planId is string && data.planId.size() >= 1 && data.planId.size() <= 128 &&
+             data.planName is string && data.planName.size() >= 1 && data.planName.size() <= 60 &&
+             data.eventType in ['UPLOADED', 'ASSIGNED', 'MARKED_WORKING', 'MARKED_NOT_WORKING', 'REQUEST_APPROVED', 'REQUEST_REJECTED'] &&
+             data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
+             data.actorRole is string && data.actorRole.size() >= 1 && data.actorRole.size() <= 20 &&
+             data.agentId is string && data.agentId.size() <= 128 &&
+             data.agentName is string && data.agentName.size() <= 80 &&
+             (!('requestId' in data) || (data.requestId is string && data.requestId.size() <= 128)) &&
+             data.quantity is int && data.quantity >= 0 &&
+             data.dateKey is string && data.dateKey.size() >= 1 && data.dateKey.size() <= 20 &&
+             data.details is string && data.details.size() <= 300 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidUploadBatch(data) {
+      return data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160 &&
+             data.planId is string && data.planId.size() >= 1 && data.planId.size() <= 128 &&
+             data.planName is string && data.planName.size() >= 1 && data.planName.size() <= 60 &&
+             data.totalExtracted is int && data.totalExtracted >= 0 &&
+             data.uniqueInserted is int && data.uniqueInserted >= 0 &&
+             data.duplicatesSkipped is int && data.duplicatesSkipped >= 0 &&
+             data.uploadedByUid is string && data.uploadedByUid.size() >= 1 && data.uploadedByUid.size() <= 128 &&
+             data.uploadedByName is string && data.uploadedByName.size() >= 1 && data.uploadedByName.size() <= 80 &&
+             data.status in ['COMPLETED', 'PARTIAL', 'EMPTY'] &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidNotification(data) {
+      return data.recipientUid is string && data.recipientUid.size() >= 1 && data.recipientUid.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 300 &&
+             data.type in ['REQUEST_SUBMITTED', 'REQUEST_APPROVED', 'REQUEST_REJECTED', 'LOW_STOCK', 'ACCOUNT_STATUS', 'DATA_ORDER_SUBMITTED', 'DATA_ORDER_UPDATED', 'WALLET_FUNDED', 'VIRTUAL_ACCOUNT_ASSIGNED', 'AIRTIME_ORDER_SUBMITTED'] &&
+             data.read is bool &&
+             (!('referenceId' in data) || (data.referenceId is string && data.referenceId.size() <= 128)) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidDataOrder(data) {
+      return data.buyerUid is string && data.buyerUid.size() >= 1 && data.buyerUid.size() <= 128 &&
+             data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 80 &&
+             data.buyerEmail is string && data.buyerEmail.size() >= 3 && data.buyerEmail.size() <= 160 &&
+             data.network in ['MTN', 'AIRTEL', 'GLO', '9MOBILE'] &&
+             data.phoneNumber is string && data.phoneNumber.size() >= 10 && data.phoneNumber.size() <= 16 &&
+             data.bundleId is string && data.bundleId.size() >= 1 && data.bundleId.size() <= 64 &&
+             data.bundleLabel is string && data.bundleLabel.size() >= 1 && data.bundleLabel.size() <= 80 &&
+             data.dataSize is string && data.dataSize.size() >= 1 && data.dataSize.size() <= 24 &&
+             data.validity is string && data.validity.size() >= 1 && data.validity.size() <= 32 &&
+             data.priceNgn is int && data.priceNgn > 0 && data.priceNgn <= 1000000 &&
+             (!('orderType' in data) || data.orderType in ['DATA', 'AIRTIME']) &&
+             (!('paymentMethod' in data) || data.paymentMethod in ['WALLET', 'MANUAL']) &&
+             (!('gatewayReference' in data) || (data.gatewayReference is string && data.gatewayReference.size() <= 128)) &&
+             data.status in ['PENDING', 'COMPLETED', 'REJECTED'] &&
+             (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 300)) &&
+             (!('processedByUid' in data) || (data.processedByUid is string && data.processedByUid.size() <= 128)) &&
+             (!('processedByName' in data) || (data.processedByName is string && data.processedByName.size() <= 80)) &&
+             (!('processedAt' in data) || isValidTimestamp(data.processedAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWallet(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80 &&
+             data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 160 &&
+             data.balanceNgn is int && data.balanceNgn >= 0 && data.balanceNgn <= 100000000 &&
+             data.totalFundedNgn is int && data.totalFundedNgn >= 0 &&
+             data.totalSpentNgn is int && data.totalSpentNgn >= 0 &&
+             data.currency == 'NGN' &&
+             data.vaStatus in ['NONE', 'REQUESTED', 'ACTIVE'] &&
+             (!('vaBankName' in data) || (data.vaBankName is string && data.vaBankName.size() <= 80)) &&
+             (!('vaAccountNumber' in data) || (data.vaAccountNumber is string && data.vaAccountNumber.size() <= 20)) &&
+             (!('vaAccountName' in data) || (data.vaAccountName is string && data.vaAccountName.size() <= 120)) &&
+             (!('vaReference' in data) || (data.vaReference is string && data.vaReference.size() <= 128)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWalletTransaction(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80 &&
+             data.type in ['DEPOSIT', 'DATA_PURCHASE', 'AIRTIME_PURCHASE', 'REFUND'] &&
+             data.direction in ['CREDIT', 'DEBIT'] &&
+             data.amountNgn is int && data.amountNgn > 0 && data.amountNgn <= 10000000 &&
+             data.balanceBeforeNgn is int && data.balanceBeforeNgn >= 0 &&
+             data.balanceAfterNgn is int && data.balanceAfterNgn >= 0 &&
+             data.reference is string && data.reference.size() >= 1 && data.reference.size() <= 128 &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 300 &&
+             data.status in ['PENDING', 'COMPLETED', 'FAILED'] &&
+             data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidAuditLog(data) {
+      return data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
+             data.actorRole is string && data.actorRole.size() >= 1 && data.actorRole.size() <= 20 &&
+             data.action is string && data.action.size() >= 1 && data.action.size() <= 80 &&
+             data.targetType is string && data.targetType.size() >= 1 && data.targetType.size() <= 40 &&
+             data.targetId is string && data.targetId.size() <= 128 &&
+             data.details is string && data.details.size() <= 400 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    // --- 1. USERS COLLECTION (PII + STRICT RBAC) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'email', 'displayName', 'role', 'status', 'totalAssigned', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'displayName', 'phone', 'branch', 'role', 'status', 'totalAssigned', 'createdAt', 'updatedAt']) &&
+                       isValidUser(incoming()) &&
+                       incoming().userId == userId &&
+                       incoming().totalAssigned == 0 && (
+                         (request.auth.uid == userId && isBootstrappedSuperAdmin() && incoming().role == 'SUPER_ADMIN' && incoming().status == 'ACTIVE') ||
+                         (request.auth.uid == userId && incoming().role == 'AGENT' && incoming().status == 'PENDING' && 'email' in request.auth.token && request.auth.token.email == incoming().email) ||
+                         (isAdmin() && (incoming().role == 'AGENT' || isSuperAdmin()))
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUser(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Owner edits own non-privileged profile details
+                         (request.auth.uid == userId &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'branch', 'updatedAt'])) ||
+                         // Super Admin can manage all fields including role promotion
+                         (isSuperAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'branch', 'role', 'status', 'totalAssigned', 'updatedAt'])) ||
+                         // Admin can suspend/reactivate/activate agents and increment totalAssigned during approval
+                         (isAdmin() &&
+                          existing().role == 'AGENT' &&
+                          incoming().role == 'AGENT' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'branch', 'status', 'totalAssigned', 'updatedAt']))
+                       );
+
+      allow delete: if isSuperAdmin() && isValidId(userId) && request.auth.uid != userId;
+    }
+
+    // --- 2. AGENT INVITES (PRE-AUTHORIZATION) ---
+    match /agent_invites/{inviteId} {
+      allow get: if isSignedIn() && isValidId(inviteId) && (
+        isAdmin() || ('email' in request.auth.token && 'email_verified' in request.auth.token && request.auth.token.email_verified == true && existing().email == request.auth.token.email.lower())
+      );
+      allow list: if isAdmin() || (isSignedIn() && 'email' in request.auth.token && 'email_verified' in request.auth.token && request.auth.token.email_verified == true && resource.data.email == request.auth.token.email.lower());
+
+      allow create: if isAdmin() &&
+                       isValidId(inviteId) &&
+                       incoming().keys().hasAll(['email', 'displayName', 'role', 'status', 'invitedByUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['email', 'displayName', 'phone', 'branch', 'role', 'status', 'invitedByUid', 'createdAt', 'updatedAt']) &&
+                       isValidAgentInvite(incoming()) &&
+                       incoming().invitedByUid == request.auth.uid &&
+                       (incoming().role == 'AGENT' || isSuperAdmin());
+
+      allow update: if isSignedIn() &&
+                       isValidId(inviteId) &&
+                       isValidAgentInvite(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().email == existing().email &&
+                       incoming().invitedByUid == existing().invitedByUid && (
+                         (isAdmin() && (incoming().role == 'AGENT' || isSuperAdmin()) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'branch', 'role', 'status', 'updatedAt'])) ||
+                         ('email' in request.auth.token && 'email_verified' in request.auth.token &&
+                          request.auth.token.email_verified == true &&
+                          existing().email == request.auth.token.email.lower() &&
+                          existing().status == 'INVITED' &&
+                          incoming().status == 'CLAIMED' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+                       );
+
+      allow delete: if isSuperAdmin() && isValidId(inviteId);
+    }
+
+    // --- 3. VOUCHER PLANS ---
+    match /voucher_plans/{planId} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isAdmin() &&
+                       isValidId(planId) &&
+                       incoming().keys().hasAll(['planCode', 'name', 'durationHours', 'unitPrice', 'currency', 'active', 'availableCount', 'assignedCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['planCode', 'name', 'durationHours', 'unitPrice', 'currency', 'description', 'active', 'availableCount', 'assignedCount', 'createdAt', 'updatedAt']) &&
+                       isValidVoucherPlan(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(planId) &&
+                       isValidVoucherPlan(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['planCode', 'name', 'durationHours', 'unitPrice', 'currency', 'description', 'active', 'availableCount', 'assignedCount', 'updatedAt']);
+
+      allow delete: if isSuperAdmin() && isValidId(planId);
+    }
+
+    // --- 4. VOUCHERS (UNIQUE KEYED INVENTORY) ---
+    match /vouchers/{voucherId} {
+      allow get: if isSignedIn() && isValidId(voucherId) && (
+        isAdmin() || (isActiveAgent() && existing().assignedToAgentId == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isActiveAgent() && resource.data.assignedToAgentId == request.auth.uid);
+
+      allow create: if isAdmin() &&
+                       isValidId(voucherId) &&
+                       incoming().keys().hasAll(['code', 'planId', 'planName', 'durationHours', 'uploadBatchId', 'status', 'assignedToAgentId', 'assignedToAgentName', 'assignedRequestId', 'assignedDateKey', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['code', 'planId', 'planName', 'durationHours', 'uploadBatchId', 'status', 'assignedToAgentId', 'assignedToAgentName', 'assignedRequestId', 'assignedDateKey', 'issueNote', 'assignedAt', 'createdAt', 'updatedAt']) &&
+                       isValidVoucher(incoming()) &&
+                       incoming().status == 'AVAILABLE' &&
+                       incoming().assignedToAgentId == '' &&
+                       exists(/databases/$(database)/documents/voucher_plans/$(incoming().planId));
+
+      allow update: if isSignedIn() &&
+                       isValidId(voucherId) &&
+                       isValidVoucher(incoming()) &&
+                       incoming().code == existing().code &&
+                       incoming().planId == existing().planId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Admin assignment or status management
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'assignedToAgentId', 'assignedToAgentName', 'assignedRequestId', 'assignedDateKey', 'issueNote', 'assignedAt', 'updatedAt']) &&
+                          !(existing().status in ['ASSIGNED', 'WORKING', 'NOT_WORKING'] && incoming().status == 'ASSIGNED' && incoming().assignedToAgentId != existing().assignedToAgentId)) ||
+                         // Agent marks their OWN assigned voucher as WORKING or NOT_WORKING
+                         (isActiveAgent() &&
+                          existing().assignedToAgentId == request.auth.uid &&
+                          existing().status in ['ASSIGNED', 'WORKING', 'NOT_WORKING'] &&
+                          incoming().status in ['WORKING', 'NOT_WORKING'] &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'issueNote', 'updatedAt']))
+                       );
+
+      allow delete: if isSuperAdmin() && isValidId(voucherId) && existing().status == 'AVAILABLE';
+    }
+
+    // --- 5. VOUCHER REQUESTS (STRICT APPROVAL WORKFLOW) ---
+    match /voucher_requests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && (
+        isAdmin() || existing().agentId == request.auth.uid
+      );
+      allow list: if isAdmin() || (isSignedIn() && resource.data.agentId == request.auth.uid);
+
+      // Agent creates strictly PENDING request with 0 vouchers assigned
+      allow create: if isActiveAgent() &&
+                       isValidId(requestId) &&
+                       incoming().keys().hasAll(['agentId', 'agentName', 'agentEmail', 'planId', 'planName', 'durationHours', 'quantityRequested', 'quantityAssigned', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['agentId', 'agentName', 'agentEmail', 'planId', 'planName', 'durationHours', 'quantityRequested', 'quantityAssigned', 'status', 'note', 'createdAt', 'updatedAt']) &&
+                       isValidVoucherRequest(incoming()) &&
+                       incoming().agentId == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       incoming().quantityAssigned == 0 &&
+                       exists(/databases/$(database)/documents/voucher_plans/$(incoming().planId));
+
+      // Terminal state locking: only PENDING requests may be APPROVED or REJECTED by Admin
+      allow update: if isAdmin() &&
+                       isValidId(requestId) &&
+                       isValidVoucherRequest(incoming()) &&
+                       existing().status == 'PENDING' &&
+                       incoming().status in ['APPROVED', 'REJECTED'] &&
+                       incoming().agentId == existing().agentId &&
+                       incoming().planId == existing().planId &&
+                       incoming().quantityRequested == existing().quantityRequested &&
+                       incoming().createdAt == existing().createdAt &&
+                       ((incoming().status == 'APPROVED' && incoming().quantityAssigned == existing().quantityRequested) ||
+                        (incoming().status == 'REJECTED' && incoming().quantityAssigned == 0)) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'quantityAssigned', 'adminNote', 'reviewedByUid', 'reviewedByName', 'reviewedAt', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // --- 6. VOUCHER EVENTS (IMMUTABLE HISTORY LEDGER) ---
+    match /voucher_events/{eventId} {
+      allow get: if isSignedIn() && isValidId(eventId) && (
+        isAdmin() || existing().agentId == request.auth.uid
+      );
+      allow list: if isAdmin() || (isSignedIn() && resource.data.agentId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(eventId) &&
+                       incoming().keys().hasAll(['planId', 'planName', 'eventType', 'actorUid', 'actorName', 'actorRole', 'agentId', 'agentName', 'quantity', 'dateKey', 'details', 'createdAt']) &&
+                       incoming().keys().hasOnly(['voucherId', 'voucherCode', 'planId', 'planName', 'eventType', 'actorUid', 'actorName', 'actorRole', 'agentId', 'agentName', 'requestId', 'quantity', 'dateKey', 'details', 'createdAt']) &&
+                       isValidVoucherEvent(incoming()) &&
+                       incoming().actorUid == request.auth.uid && (
+                         isAdmin() ||
+                         (isActiveAgent() && incoming().agentId == request.auth.uid && incoming().eventType in ['MARKED_WORKING', 'MARKED_NOT_WORKING'])
+                       );
+
+      allow update, delete: if false;
+    }
+
+    // --- 7. UPLOADS (PDF BATCHES) ---
+    match /uploads/{uploadId} {
+      allow get, list: if isAdmin();
+
+      allow create: if isAdmin() &&
+                       isValidId(uploadId) &&
+                       incoming().keys().hasAll(['fileName', 'planId', 'planName', 'totalExtracted', 'uniqueInserted', 'duplicatesSkipped', 'uploadedByUid', 'uploadedByName', 'status', 'createdAt']) &&
+                       incoming().keys().hasOnly(['fileName', 'planId', 'planName', 'totalExtracted', 'uniqueInserted', 'duplicatesSkipped', 'uploadedByUid', 'uploadedByName', 'status', 'createdAt']) &&
+                       isValidUploadBatch(incoming()) &&
+                       incoming().uploadedByUid == request.auth.uid;
+
+      allow update, delete: if false;
+    }
+
+    // --- 8. NOTIFICATIONS ---
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId) && (
+        isAdmin() || existing().recipientUid == request.auth.uid
+      );
+      allow list: if isAdmin() || (isSignedIn() && resource.data.recipientUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(notificationId) &&
+                       incoming().keys().hasAll(['recipientUid', 'title', 'message', 'type', 'read', 'createdAt']) &&
+                       incoming().keys().hasOnly(['recipientUid', 'title', 'message', 'type', 'read', 'referenceId', 'createdAt']) &&
+                       isValidNotification(incoming()) &&
+                       incoming().read == false && (
+                         isAdmin() ||
+                         (isActiveAgent() && incoming().type in ['REQUEST_SUBMITTED', 'DATA_ORDER_SUBMITTED', 'AIRTIME_ORDER_SUBMITTED', 'VIRTUAL_ACCOUNT_ASSIGNED'] && incoming().recipientUid == 'ADMIN_TEAM')
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(notificationId) &&
+                       isValidNotification(incoming()) &&
+                       incoming().recipientUid == existing().recipientUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (existing().recipientUid == request.auth.uid || (isAdmin() && existing().recipientUid == 'ADMIN_TEAM')) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+
+      allow delete: if isSignedIn() && isValidId(notificationId) && (existing().recipientUid == request.auth.uid || isAdmin());
+    }
+
+    // --- 9. AUDIT LOGS (IMMUTABLE TRAIL) ---
+    match /audit_logs/{logId} {
+      allow get, list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(logId) &&
+                       incoming().keys().hasAll(['actorUid', 'actorName', 'actorRole', 'action', 'targetType', 'targetId', 'details', 'createdAt']) &&
+                       incoming().keys().hasOnly(['actorUid', 'actorName', 'actorRole', 'action', 'targetType', 'targetId', 'details', 'createdAt']) &&
+                       isValidAuditLog(incoming()) &&
+                       incoming().actorUid == request.auth.uid;
+
+      allow update, delete: if false;
+    }
+
+    // --- 10. MOBILE DATA ORDERS (MTN, AIRTEL, GLO, 9MOBILE) ---
+    match /data_orders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && (
+        isAdmin() || existing().buyerUid == request.auth.uid
+      );
+      allow list: if isAdmin() || (isSignedIn() && resource.data.buyerUid == request.auth.uid);
+
+      allow create: if hasActiveUserDoc() &&
+                       isValidId(orderId) &&
+                       incoming().keys().hasAll(['buyerUid', 'buyerName', 'buyerEmail', 'network', 'phoneNumber', 'bundleId', 'bundleLabel', 'dataSize', 'validity', 'priceNgn', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['buyerUid', 'buyerName', 'buyerEmail', 'network', 'phoneNumber', 'bundleId', 'bundleLabel', 'dataSize', 'validity', 'priceNgn', 'orderType', 'paymentMethod', 'gatewayReference', 'status', 'createdAt', 'updatedAt']) &&
+                       isValidDataOrder(incoming()) &&
+                       incoming().buyerUid == request.auth.uid &&
+                       incoming().status == 'PENDING';
+
+      allow update: if isAdmin() &&
+                       isValidId(orderId) &&
+                       isValidDataOrder(incoming()) &&
+                       existing().status == 'PENDING' &&
+                       incoming().status in ['COMPLETED', 'REJECTED'] &&
+                       incoming().buyerUid == existing().buyerUid &&
+                       incoming().network == existing().network &&
+                       incoming().phoneNumber == existing().phoneNumber &&
+                       incoming().priceNgn == existing().priceNgn &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'gatewayReference', 'processedByUid', 'processedByName', 'processedAt', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // --- 11. USER WALLETS & VIRTUAL ACCOUNTS (ZERO SELF-CREDIT) ---
+    match /wallets/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+
+      // Owner can only initialize own wallet at strictly ₦0 balance with no active virtual account
+      allow create: if hasActiveUserDoc() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll(['userId', 'userName', 'userEmail', 'balanceNgn', 'totalFundedNgn', 'totalSpentNgn', 'currency', 'vaStatus', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'userName', 'userEmail', 'balanceNgn', 'totalFundedNgn', 'totalSpentNgn', 'currency', 'vaStatus', 'vaBankName', 'vaAccountNumber', 'vaAccountName', 'vaReference', 'createdAt', 'updatedAt']) &&
+                       isValidWallet(incoming()) &&
+                       incoming().userId == userId &&
+                       incoming().balanceNgn == 0 &&
+                       incoming().totalFundedNgn == 0 &&
+                       incoming().totalSpentNgn == 0 &&
+                       incoming().vaStatus in ['NONE', 'REQUESTED'] &&
+                       !('vaAccountNumber' in incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidWallet(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().currency == existing().currency &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Admin (or trusted backend Admin SDK) assigns virtual account or credits deposits/refunds
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['balanceNgn', 'totalFundedNgn', 'totalSpentNgn', 'vaStatus', 'vaBankName', 'vaAccountNumber', 'vaAccountName', 'vaReference', 'updatedAt'])) ||
+                         // Active owner may request a virtual account (never self-activate with account number)
+                         (hasActiveUserDoc() &&
+                          request.auth.uid == userId &&
+                          existing().vaStatus == 'NONE' &&
+                          incoming().vaStatus == 'REQUESTED' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['vaStatus', 'updatedAt'])) ||
+                         // Active owner may strictly DEBIT own wallet for purchases (never increase balance or alter totalFundedNgn)
+                         (hasActiveUserDoc() &&
+                          request.auth.uid == userId &&
+                          incoming().balanceNgn < existing().balanceNgn &&
+                          incoming().balanceNgn >= 0 &&
+                          incoming().totalFundedNgn == existing().totalFundedNgn &&
+                          incoming().totalSpentNgn == existing().totalSpentNgn + (existing().balanceNgn - incoming().balanceNgn) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['balanceNgn', 'totalSpentNgn', 'updatedAt']))
+                       );
+
+      allow delete: if false;
+    }
+
+    // --- 12. WALLET TRANSACTIONS (IMMUTABLE FINANCIAL LEDGER) ---
+    match /wallet_transactions/{txId} {
+      allow get: if isSignedIn() && isValidId(txId) && (
+        isAdmin() || existing().userId == request.auth.uid
+      );
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(txId) &&
+                       incoming().keys().hasAll(['userId', 'userName', 'type', 'direction', 'amountNgn', 'balanceBeforeNgn', 'balanceAfterNgn', 'reference', 'description', 'status', 'actorUid', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'userName', 'type', 'direction', 'amountNgn', 'balanceBeforeNgn', 'balanceAfterNgn', 'reference', 'description', 'status', 'actorUid', 'createdAt']) &&
+                       isValidWalletTransaction(incoming()) &&
+                       incoming().actorUid == request.auth.uid && (
+                         isAdmin() ||
+                         (hasActiveUserDoc() &&
+                          incoming().userId == request.auth.uid &&
+                          incoming().direction == 'DEBIT' &&
+                          incoming().type in ['DATA_PURCHASE', 'AIRTIME_PURCHASE'] &&
+                          incoming().balanceAfterNgn == incoming().balanceBeforeNgn - incoming().amountNgn)
+                       );
+
+      allow update, delete: if false;
+    }
+  }
+}

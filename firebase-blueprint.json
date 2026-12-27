@@ -1,0 +1,296 @@
+{
+  "entities": {
+    "User": {
+      "title": "User Profile",
+      "description": "Authenticated user account with strict RBAC role and lifecycle status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching document ID." },
+        "email": { "type": "string", "description": "Verified Google account email." },
+        "displayName": { "type": "string", "description": "Full display name." },
+        "phone": { "type": "string", "description": "Optional contact phone number." },
+        "branch": { "type": "string", "description": "Optional branch or hotspot zone." },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "ADMIN", "AGENT"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "SUSPENDED", "PENDING"] },
+        "totalAssigned": { "type": "integer", "description": "Total vouchers assigned to this agent." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "email", "displayName", "role", "status", "totalAssigned", "createdAt", "updatedAt"]
+    },
+    "AgentInvite": {
+      "title": "Agent Invite",
+      "description": "Pre-authorized agent or admin invitation created before first Google Sign-In.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "description": "Lowercase invited Google account email." },
+        "displayName": { "type": "string", "description": "Full name of invited user." },
+        "phone": { "type": "string", "description": "Contact phone number." },
+        "branch": { "type": "string", "description": "Assigned branch or territory." },
+        "role": { "type": "string", "enum": ["AGENT", "ADMIN"] },
+        "status": { "type": "string", "enum": ["INVITED", "CLAIMED", "REVOKED"] },
+        "invitedByUid": { "type": "string", "description": "UID of admin who created the invite." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "displayName", "role", "status", "invitedByUid", "createdAt", "updatedAt"]
+    },
+    "VoucherPlan": {
+      "title": "Voucher Plan",
+      "description": "WiFi hotspot duration plan with live stock counters.",
+      "type": "object",
+      "properties": {
+        "planCode": { "type": "string", "description": "Short unique plan code (14H, 24H, 168H)." },
+        "name": { "type": "string", "description": "Human-readable plan label." },
+        "durationHours": { "type": "integer", "description": "Duration in hours." },
+        "unitPrice": { "type": "number", "description": "Price per voucher unit." },
+        "currency": { "type": "string", "description": "Currency symbol/code." },
+        "description": { "type": "string", "description": "Plan description." },
+        "active": { "type": "boolean", "description": "Whether agents can request this plan." },
+        "availableCount": { "type": "integer", "description": "Unassigned stock count." },
+        "assignedCount": { "type": "integer", "description": "Assigned stock count." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["planCode", "name", "durationHours", "unitPrice", "currency", "active", "availableCount", "assignedCount", "createdAt", "updatedAt"]
+    },
+    "Voucher": {
+      "title": "Voucher",
+      "description": "Individual unique WiFi hotspot voucher code keyed deterministically to prevent duplicates.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "description": "Unique hotspot voucher code." },
+        "planId": { "type": "string", "description": "Foreign key to voucher_plans." },
+        "planName": { "type": "string", "description": "Denormalized plan name." },
+        "durationHours": { "type": "integer", "description": "Denormalized duration in hours." },
+        "uploadBatchId": { "type": "string", "description": "Foreign key to uploads batch." },
+        "status": { "type": "string", "enum": ["AVAILABLE", "ASSIGNED", "WORKING", "NOT_WORKING"] },
+        "assignedToAgentId": { "type": "string", "description": "Agent UID or empty string when unassigned." },
+        "assignedToAgentName": { "type": "string", "description": "Agent name or empty string." },
+        "assignedRequestId": { "type": "string", "description": "Request ID that assigned this voucher." },
+        "assignedDateKey": { "type": "string", "description": "YYYY-MM-DD assignment date key." },
+        "issueNote": { "type": "string", "description": "Optional defect or feedback note." },
+        "assignedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "planId", "planName", "durationHours", "uploadBatchId", "status", "assignedToAgentId", "assignedToAgentName", "assignedRequestId", "assignedDateKey", "createdAt", "updatedAt"]
+    },
+    "VoucherRequest": {
+      "title": "Voucher Request",
+      "description": "Agent request for vouchers awaiting Admin approval.",
+      "type": "object",
+      "properties": {
+        "agentId": { "type": "string" },
+        "agentName": { "type": "string" },
+        "agentEmail": { "type": "string" },
+        "planId": { "type": "string" },
+        "planName": { "type": "string" },
+        "durationHours": { "type": "integer" },
+        "quantityRequested": { "type": "integer" },
+        "quantityAssigned": { "type": "integer" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "note": { "type": "string" },
+        "adminNote": { "type": "string" },
+        "reviewedByUid": { "type": "string" },
+        "reviewedByName": { "type": "string" },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["agentId", "agentName", "agentEmail", "planId", "planName", "durationHours", "quantityRequested", "quantityAssigned", "status", "createdAt", "updatedAt"]
+    },
+    "VoucherEvent": {
+      "title": "Voucher Event",
+      "description": "Immutable ledger of voucher lifecycle and assignment history events.",
+      "type": "object",
+      "properties": {
+        "voucherId": { "type": "string" },
+        "voucherCode": { "type": "string" },
+        "planId": { "type": "string" },
+        "planName": { "type": "string" },
+        "eventType": { "type": "string", "enum": ["UPLOADED", "ASSIGNED", "MARKED_WORKING", "MARKED_NOT_WORKING", "REQUEST_APPROVED", "REQUEST_REJECTED"] },
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "agentId": { "type": "string" },
+        "agentName": { "type": "string" },
+        "requestId": { "type": "string" },
+        "quantity": { "type": "integer" },
+        "dateKey": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["planId", "planName", "eventType", "actorUid", "actorName", "actorRole", "agentId", "agentName", "quantity", "dateKey", "details", "createdAt"]
+    },
+    "UploadBatch": {
+      "title": "Upload Batch",
+      "description": "Record of a PDF or text voucher upload and extraction run.",
+      "type": "object",
+      "properties": {
+        "fileName": { "type": "string" },
+        "planId": { "type": "string" },
+        "planName": { "type": "string" },
+        "totalExtracted": { "type": "integer" },
+        "uniqueInserted": { "type": "integer" },
+        "duplicatesSkipped": { "type": "integer" },
+        "uploadedByUid": { "type": "string" },
+        "uploadedByName": { "type": "string" },
+        "status": { "type": "string", "enum": ["COMPLETED", "PARTIAL", "EMPTY"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fileName", "planId", "planName", "totalExtracted", "uniqueInserted", "duplicatesSkipped", "uploadedByUid", "uploadedByName", "status", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app notification for admins and agents.",
+      "type": "object",
+      "properties": {
+        "recipientUid": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "type": { "type": "string", "enum": ["REQUEST_SUBMITTED", "REQUEST_APPROVED", "REQUEST_REJECTED", "LOW_STOCK", "ACCOUNT_STATUS", "DATA_ORDER_SUBMITTED", "DATA_ORDER_UPDATED", "WALLET_FUNDED", "VIRTUAL_ACCOUNT_ASSIGNED", "AIRTIME_ORDER_SUBMITTED"] },
+        "read": { "type": "boolean" },
+        "referenceId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientUid", "title", "message", "type", "read", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "Audit Log",
+      "description": "Immutable system-wide security and operational audit log.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "action": { "type": "string" },
+        "targetType": { "type": "string" },
+        "targetId": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorName", "actorRole", "action", "targetType", "targetId", "details", "createdAt"]
+    },
+    "DataOrder": {
+      "title": "Mobile Data Order",
+      "description": "Mobile data bundle order for MTN, Airtel, Glo, or 9mobile awaiting fulfillment.",
+      "type": "object",
+      "properties": {
+        "buyerUid": { "type": "string" },
+        "buyerName": { "type": "string" },
+        "buyerEmail": { "type": "string" },
+        "network": { "type": "string", "enum": ["MTN", "AIRTEL", "GLO", "9MOBILE"] },
+        "phoneNumber": { "type": "string" },
+        "bundleId": { "type": "string" },
+        "bundleLabel": { "type": "string" },
+        "dataSize": { "type": "string" },
+        "validity": { "type": "string" },
+        "priceNgn": { "type": "integer" },
+        "orderType": { "type": "string", "enum": ["DATA", "AIRTIME"] },
+        "paymentMethod": { "type": "string", "enum": ["WALLET", "MANUAL"] },
+        "gatewayReference": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "COMPLETED", "REJECTED"] },
+        "adminNote": { "type": "string" },
+        "processedByUid": { "type": "string" },
+        "processedByName": { "type": "string" },
+        "processedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["buyerUid", "buyerName", "buyerEmail", "network", "phoneNumber", "bundleId", "bundleLabel", "dataSize", "validity", "priceNgn", "status", "createdAt", "updatedAt"]
+    },
+    "Wallet": {
+      "title": "User Wallet",
+      "description": "Per-user NGN store wallet and assigned virtual bank account for funding data, airtime, and voucher purchases.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "balanceNgn": { "type": "integer" },
+        "totalFundedNgn": { "type": "integer" },
+        "totalSpentNgn": { "type": "integer" },
+        "currency": { "type": "string" },
+        "vaStatus": { "type": "string", "enum": ["NONE", "REQUESTED", "ACTIVE"] },
+        "vaBankName": { "type": "string" },
+        "vaAccountNumber": { "type": "string" },
+        "vaAccountName": { "type": "string" },
+        "vaReference": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "userEmail", "balanceNgn", "totalFundedNgn", "totalSpentNgn", "currency", "vaStatus", "createdAt", "updatedAt"]
+    },
+    "WalletTransaction": {
+      "title": "Wallet Transaction",
+      "description": "Immutable NGN wallet ledger entry for deposits, data purchases, airtime purchases, and refunds.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "type": { "type": "string", "enum": ["DEPOSIT", "DATA_PURCHASE", "AIRTIME_PURCHASE", "REFUND"] },
+        "direction": { "type": "string", "enum": ["CREDIT", "DEBIT"] },
+        "amountNgn": { "type": "integer" },
+        "balanceBeforeNgn": { "type": "integer" },
+        "balanceAfterNgn": { "type": "integer" },
+        "reference": { "type": "string" },
+        "description": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "COMPLETED", "FAILED"] },
+        "actorUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "type", "direction", "amountNgn", "balanceBeforeNgn", "balanceAfterNgn", "reference", "description", "status", "actorUid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Role-based user profiles (Super Admin, Admin, Agent)."
+    },
+    "/agent_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/AgentInvite" },
+      "description": "Pre-authorized agent and admin invitations."
+    },
+    "/voucher_plans/{planId}": {
+      "schema": { "$ref": "#/entities/VoucherPlan" },
+      "description": "WiFi voucher plans (14 Hours, 24 Hours, Weekly 168 Hours)."
+    },
+    "/vouchers/{voucherId}": {
+      "schema": { "$ref": "#/entities/Voucher" },
+      "description": "Unique voucher stock records keyed deterministically by normalized code."
+    },
+    "/voucher_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/VoucherRequest" },
+      "description": "Pending, approved, and rejected agent voucher requests."
+    },
+    "/voucher_events/{eventId}": {
+      "schema": { "$ref": "#/entities/VoucherEvent" },
+      "description": "Immutable assignment and voucher status history ledger."
+    },
+    "/uploads/{uploadId}": {
+      "schema": { "$ref": "#/entities/UploadBatch" },
+      "description": "PDF extraction upload batch records."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Role-scoped operational notifications."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable system audit log entries."
+    },
+    "/data_orders/{orderId}": {
+      "schema": { "$ref": "#/entities/DataOrder" },
+      "description": "Mobile data and airtime orders for MTN, Airtel, Glo, and 9mobile."
+    },
+    "/wallets/{userId}": {
+      "schema": { "$ref": "#/entities/Wallet" },
+      "description": "User NGN wallets and dedicated virtual account details."
+    },
+    "/wallet_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/WalletTransaction" },
+      "description": "Immutable wallet deposit, purchase, and refund ledger."
+    }
+  }
+}
