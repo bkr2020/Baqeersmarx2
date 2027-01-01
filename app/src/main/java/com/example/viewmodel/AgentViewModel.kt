@@ -147,9 +147,14 @@ class AgentViewModel(
             val res = repository.markVoucherStatus(agentProfile, voucher, status, issueNote)
             res.onSuccess {
                 _actionState.update {
+                    val msg = if (status == VoucherStatus.WORKING) {
+                        "Voucher ${voucher.code} marked Working and cleared from your list."
+                    } else {
+                        "Voucher ${voucher.code} marked as ${status.label}."
+                    }
                     it.copy(
                         isBusy = false,
-                        message = AdminUiMessage("Voucher ${voucher.code} marked as ${status.label}.")
+                        message = AdminUiMessage(msg)
                     )
                 }
             }.onFailure { err ->

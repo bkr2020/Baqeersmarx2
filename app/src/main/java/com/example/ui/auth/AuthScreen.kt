@@ -1,5 +1,6 @@
 package com.example.ui.auth
 
+import android.util.Patterns
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -25,30 +27,37 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.HourglassTop
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsActive
-import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.Speed
-import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,22 +69,25 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.credentials.CredentialManager
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.AppNotification
 import com.example.data.UserProfile
-import com.example.data.attemptAutoSignIn
-import com.example.data.onGoogleSignInClicked
+import com.example.data.registerWithEmail
+import com.example.data.sendPasswordReset
+import com.example.data.signInWithEmail
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.VaultCard
 import com.example.ui.components.formatTimestamp
@@ -87,6 +99,8 @@ import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.GoldContainer
 import com.example.ui.theme.OnGold
 import com.example.ui.theme.RoyalGold
+import com.example.ui.theme.SuccessContainer
+import com.example.ui.theme.SuccessEmerald
 import com.example.ui.theme.SurfaceNavy
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -98,25 +112,85 @@ import com.example.ui.theme.WarningContainer
 fun AuthScreen(
     onAuthSuccess: () -> Unit
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    var isRegisterMode by remember { mutableStateOf(false) }
+    var fullName by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    var showConfirmPassword by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var infoMessage by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = onAuthSuccess,
-            onUnauthenticated = {},
-            scope = scope
-        )
+    val submitAuth: () -> Unit = {
+        errorMessage = null
+        infoMessage = null
+        val trimmedEmail = email.trim().lowercase()
+        val trimmedName = fullName.trim()
+        when {
+            isRegisterMode && trimmedName.length < 2 ->
+                errorMessage = "Please enter your full name (at least 2 characters)."
+            !Patterns.EMAIL_ADDRESS.matcher(trimmedEmail).matches() ->
+                errorMessage = "Please enter a valid email address (e.g. yourname@gmail.com)."
+            password.length < 6 ->
+                errorMessage = "Password must be at least 6 characters."
+            isRegisterMode && password != confirmPassword ->
+                errorMessage = "Passwords do not match."
+            else -> {
+                isLoading = true
+                if (isRegisterMode) {
+                    registerWithEmail(
+                        fullName = trimmedName,
+                        email = trimmedEmail,
+                        password = password,
+                        scope = scope,
+                        onAuthSuccess = {
+                            isLoading = false
+                            onAuthSuccess()
+                        },
+                        onAuthError = { msg ->
+                            isLoading = false
+                            errorMessage = msg
+                        }
+                    )
+                } else {
+                    signInWithEmail(
+                        email = trimmedEmail,
+                        password = password,
+                        scope = scope,
+                        onAuthSuccess = {
+                            isLoading = false
+                            onAuthSuccess()
+                        },
+                        onAuthError = { msg ->
+                            isLoading = false
+                            errorMessage = msg
+                        }
+                    )
+                }
+            }
+        }
     }
 
     val previewPainter = if (LocalInspectionMode.current) {
         painterResource(R.drawable.img_hero_vault_1798317046240)
     } else null
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = RoyalGold,
+        unfocusedBorderColor = BorderNavy,
+        focusedLabelColor = ChampagneGold,
+        unfocusedLabelColor = TextSecondary,
+        focusedTextColor = TextPrimary,
+        unfocusedTextColor = TextPrimary,
+        cursorColor = RoyalGold,
+        focusedLeadingIconColor = RoyalGold,
+        unfocusedLeadingIconColor = TextSecondary,
+        focusedTrailingIconColor = ChampagneGold,
+        unfocusedTrailingIconColor = TextSecondary
+    )
 
     Box(
         modifier = Modifier
@@ -126,7 +200,8 @@ fun AuthScreen(
                     listOf(VoidNavy, Color(0xFF0A1428), VoidNavy)
                 )
             )
-            .windowInsetsPadding(WindowInsets.safeDrawing),
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .imePadding(),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -134,9 +209,9 @@ fun AuthScreen(
                 .widthIn(max = 520.dp)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 20.dp),
+                .padding(horizontal = 20.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Luxury Hero Banner Card
             Surface(
@@ -154,7 +229,7 @@ fun AuthScreen(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .aspectRatio(16f / 9f)
+                            .aspectRatio(16f / 7.5f)
                     )
                     Box(
                         modifier = Modifier
@@ -168,13 +243,13 @@ fun AuthScreen(
                     Column(
                         modifier = Modifier
                             .align(Alignment.CenterStart)
-                            .padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(Brush.linearGradient(listOf(RoyalGold, ChampagneGold))),
                             contentAlignment = Alignment.Center
                         ) {
@@ -182,13 +257,13 @@ fun AuthScreen(
                                 imageVector = Icons.Rounded.Wifi,
                                 contentDescription = null,
                                 tint = OnGold,
-                                modifier = Modifier.size(26.dp)
+                                modifier = Modifier.size(24.dp)
                             )
                         }
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(2.dp))
                         Text(
                             text = stringResource(R.string.brand_full_title),
-                            style = MaterialTheme.typography.displayMedium.copy(letterSpacing = 1.sp),
+                            style = MaterialTheme.typography.headlineLarge.copy(letterSpacing = 1.sp),
                             color = TextPrimary
                         )
                         Text(
@@ -196,6 +271,235 @@ fun AuthScreen(
                             style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 2.sp),
                             color = ChampagneGold
                         )
+                    }
+                }
+            }
+
+            // Email & Password Auth Card
+            VaultCard(highlightGold = true) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // Sign In / Create Account Toggle
+                    Surface(
+                        color = ElevatedNavy,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, BorderNavy),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf(false to R.string.sign_in_tab, true to R.string.create_account_tab).forEach { (register, labelRes) ->
+                                val selected = isRegisterMode == register
+                                Surface(
+                                    color = if (selected) RoyalGold else Color.Transparent,
+                                    shape = RoundedCornerShape(9.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .clickable(enabled = !isLoading) {
+                                            isRegisterMode = register
+                                            errorMessage = null
+                                            infoMessage = null
+                                        }
+                                        .testTag(if (register) "auth_mode_register" else "auth_mode_sign_in")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = stringResource(labelRes),
+                                            color = if (selected) OnGold else TextSecondary,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = if (isRegisterMode) "Create your account with Email & Password."
+                        else "Sign in with your Email & Password.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+
+                    if (isRegisterMode) {
+                        OutlinedTextField(
+                            value = fullName,
+                            onValueChange = { fullName = it.take(80); errorMessage = null },
+                            label = { Text("Full Name") },
+                            leadingIcon = { Icon(Icons.Outlined.Person, contentDescription = null) },
+                            singleLine = true,
+                            enabled = !isLoading,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                            colors = fieldColors,
+                            modifier = Modifier.fillMaxWidth().testTag("auth_name_input")
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = email,
+                        onValueChange = { email = it.take(160); errorMessage = null; infoMessage = null },
+                        label = { Text("Email (Gmail)") },
+                        leadingIcon = { Icon(Icons.Outlined.Email, contentDescription = null) },
+                        singleLine = true,
+                        enabled = !isLoading,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Email,
+                            imeAction = ImeAction.Next
+                        ),
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth().testTag("auth_email_input")
+                    )
+
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it.take(128); errorMessage = null },
+                        label = { Text("Password") },
+                        leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
+                        trailingIcon = {
+                            IconButton(onClick = { showPassword = !showPassword }) {
+                                Icon(
+                                    imageVector = if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = if (showPassword) "Hide password" else "Show password"
+                                )
+                            }
+                        },
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        singleLine = true,
+                        enabled = !isLoading,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = if (isRegisterMode) ImeAction.Next else ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { if (!isRegisterMode && !isLoading) submitAuth() }
+                        ),
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth().testTag("auth_password_input")
+                    )
+
+                    if (isRegisterMode) {
+                        OutlinedTextField(
+                            value = confirmPassword,
+                            onValueChange = { confirmPassword = it.take(128); errorMessage = null },
+                            label = { Text("Confirm Password") },
+                            leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
+                            trailingIcon = {
+                                IconButton(onClick = { showConfirmPassword = !showConfirmPassword }) {
+                                    Icon(
+                                        imageVector = if (showConfirmPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                        contentDescription = if (showConfirmPassword) "Hide password" else "Show password"
+                                    )
+                                }
+                            },
+                            visualTransformation = if (showConfirmPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            singleLine = true,
+                            enabled = !isLoading,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = { if (!isLoading) submitAuth() }
+                            ),
+                            colors = fieldColors,
+                            modifier = Modifier.fillMaxWidth().testTag("auth_confirm_password_input")
+                        )
+                    } else {
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                            TextButton(
+                                onClick = {
+                                    errorMessage = null
+                                    infoMessage = null
+                                    val clean = email.trim().lowercase()
+                                    if (!Patterns.EMAIL_ADDRESS.matcher(clean).matches()) {
+                                        errorMessage = "Enter your email address first, then tap Forgot Password."
+                                    } else {
+                                        isLoading = true
+                                        sendPasswordReset(
+                                            email = clean,
+                                            scope = scope,
+                                            onSent = {
+                                                isLoading = false
+                                                infoMessage = "Password reset link sent to $clean. Check your inbox or spam folder."
+                                            },
+                                            onError = { msg ->
+                                                isLoading = false
+                                                errorMessage = msg
+                                            }
+                                        )
+                                    }
+                                },
+                                enabled = !isLoading,
+                                modifier = Modifier.testTag("auth_forgot_password_button")
+                            ) {
+                                Text(stringResource(R.string.forgot_password), color = ChampagneGold)
+                            }
+                        }
+                    }
+
+                    errorMessage?.let { msg ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = ErrorContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, ErrorCrimson.copy(alpha = 0.5f))
+                        ) {
+                            Text(
+                                text = msg,
+                                color = TextPrimary,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+
+                    infoMessage?.let { msg ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = SuccessContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, SuccessEmerald.copy(alpha = 0.5f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = SuccessEmerald, modifier = Modifier.size(18.dp))
+                                Text(text = msg, color = TextPrimary, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = submitAuth,
+                        enabled = !isLoading,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = RoyalGold,
+                            contentColor = OnGold
+                        ),
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("auth_submit_button")
+                    ) {
+                        if (isLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                color = OnGold,
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Text(
+                                text = stringResource(if (isRegisterMode) R.string.create_account_tab else R.string.sign_in_tab),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
@@ -213,7 +517,7 @@ fun AuthScreen(
                         border = BorderStroke(1.dp, BorderNavy)
                     ) {
                         Column(
-                            modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
+                            modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(dur, style = MaterialTheme.typography.labelMedium, color = ChampagneGold)
@@ -224,85 +528,6 @@ fun AuthScreen(
                 }
             }
 
-            // Security Feature Card
-            VaultCard(highlightGold = true) {
-                Text(
-                    text = stringResource(R.string.brand_tagline),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary
-                )
-                Spacer(Modifier.height(12.dp))
-                FeatureRow(Icons.Outlined.Shield, "Strict Role-Based Access (Super Admin, Admin, Agent)")
-                Spacer(Modifier.height(8.dp))
-                FeatureRow(Icons.Outlined.VerifiedUser, "Atomic transactions prevent duplicate or partial assignments")
-                Spacer(Modifier.height(8.dp))
-                FeatureRow(Icons.Outlined.Speed, "PDF extraction, live inventory & Excel/PDF reports")
-                Spacer(Modifier.height(8.dp))
-                FeatureRow(Icons.Outlined.Lock, "Immutable audit trail & assignment history ledger")
-            }
-
-            errorMessage?.let { msg ->
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = ErrorContainer,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, ErrorCrimson.copy(alpha = 0.5f))
-                ) {
-                    Text(
-                        text = msg,
-                        color = TextPrimary,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(14.dp)
-                    )
-                }
-            }
-
-            // Google Sign-In CTA
-            Button(
-                onClick = {
-                    errorMessage = null
-                    isLoading = true
-                    onGoogleSignInClicked(
-                        context = context,
-                        credentialManager = credentialManager,
-                        onAuthSuccess = {
-                            isLoading = false
-                            onAuthSuccess()
-                        },
-                        onAuthError = { msg ->
-                            isLoading = false
-                            errorMessage = msg
-                        },
-                        scope = scope,
-                        onAuthCancelled = { isLoading = false }
-                    )
-                },
-                enabled = !isLoading,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = RoyalGold,
-                    contentColor = OnGold
-                ),
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-                    .testTag("google_sign_in_button")
-            ) {
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(22.dp),
-                        color = OnGold,
-                        strokeWidth = 2.dp
-                    )
-                } else {
-                    Text(
-                        text = stringResource(R.string.sign_in_google),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-
             Text(
                 text = stringResource(R.string.security_notice),
                 style = MaterialTheme.typography.bodySmall,
@@ -310,17 +535,6 @@ fun AuthScreen(
                 textAlign = TextAlign.Center
             )
         }
-    }
-}
-
-@Composable
-private fun FeatureRow(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Icon(icon, contentDescription = null, tint = RoyalGold, modifier = Modifier.size(18.dp))
-        Text(text, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
     }
 }
 

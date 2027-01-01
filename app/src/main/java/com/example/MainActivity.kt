@@ -26,7 +26,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,7 +33,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -115,8 +113,6 @@ private fun AuthenticatedRoot(
     onSignedOut: () -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
     val lockStore = remember(context) { SecurityLockStore(context) }
     var isAppUnlocked by remember(currentUserId) { mutableStateOf(false) }
     var setupCompletedTick by remember(currentUserId) { mutableStateOf(0) }
@@ -137,11 +133,7 @@ private fun AuthenticatedRoot(
     val bootstrapError by sessionViewModel.bootstrapError.collectAsStateWithLifecycle()
 
     val performSignOut: () -> Unit = {
-        signOutUser(
-            credentialManager = credentialManager,
-            scope = scope,
-            onSignOutComplete = onSignedOut
-        )
+        signOutUser(onSignOutComplete = onSignedOut)
     }
 
     when (val state = profileState) {

@@ -18,13 +18,14 @@ Never put live secret keys inside the Android app or AI Studio Secrets. Put them
    - `QUIVONG_BUSINESS_ID` (your approved Business ID from QuivoNg Business Dashboard, e.g. `QVO-XXXX`)
    - `QUIVONG_VA_ENDPOINT_PATH=/api/v1/public/virtual-accounts` (official QuivoNg public virtual account endpoint)
    - `QUIVONG_VA_BANKS=palmpay,moniepoint,wema` (supported: `palmpay`, `moniepoint`, `wema`, `sterling`, `fidelity`)
-2. **Data & Airtime (VTU Provider)**
-   - `VTU_API_BASE` (HTTPS base URL of your Nigerian VTU provider)
-   - `VTU_API_KEY`
-   - `VTU_AUTH_SCHEME` (`Bearer` or `Token`)
-   - `VTU_DATA_ENDPOINT_PATH` and `VTU_AIRTIME_ENDPOINT_PATH`
-   - `VTU_DATA_PLAN_MAP_JSON` (maps app IDs like `mtn_1gb`, `air_1gb`, `glo_1gb`, `9mob_1gb` to your provider's plan IDs)
-   - `VTU_NETWORK_ID_MAP_JSON` (optional map like `{"MTN":"1","GLO":"2","9MOBILE":"3","AIRTEL":"4"}`)
+2. **VTU.ng Partner API v1 (Data & Airtime)**
+   - `VTU_API_BASE`: `https://api.vtu.ng/v1` (Live) or `https://sandbox.vtu.ng/v1` (Sandbox)
+   - `VTU_API_KEY`: `vtu_sk_live_...` (Live) or `vtu_sk_test_...` (Sandbox) — enable scopes `bills:read`, `bills:write`, `wallet:read`, `transactions:read`
+   - `VTU_WEBHOOK_SECRET`: optional separate webhook secret (defaults to `VTU_API_KEY`)
+   - `VTU_DATA_ENDPOINT_PATH=/bills/data` and `VTU_AIRTIME_ENDPOINT_PATH=/bills/airtime`
+   - `VTU_DATA_PLAN_MAP_JSON`: maps app IDs (`mtn_500mb`..`mtn_10gb`, `air_500mb`..`air_10gb`, `glo_500mb`..`glo_10gb`, `9mob_500mb`..`9mob_10gb`) to VTU.ng `variation_code` values (fetch via `GET /vtu/plans?network=MTN`)
+   - `VTU_NETWORK_ID_MAP_JSON`: optional override (defaults to `{"MTN":"mtn","AIRTEL":"airtel","GLO":"glo","9MOBILE":"t2mobile"}`)
+   - **VTU.ng Webhook URL**: `https://<your-backend-domain>/webhooks/vtu` (subscribe to `transaction.completed`, `transaction.failed`, `transaction.refunded`, `transaction.cancelled`)
 3. **Firebase Admin SDK**
    - `FIREBASE_PROJECT_ID=gen-lang-client-0454900360`
    - `FIRESTORE_DATABASE_ID=ai-studio-android-baqeersm-7ff391c8-d620-4c25-a915-9963ac2243e6`

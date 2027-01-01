@@ -45,11 +45,65 @@ function formatQuivongBankName(raw) {
   return clean ? clean.charAt(0).toUpperCase() + clean.slice(1) : "Virtual Bank";
 }
 
-const VTU_API_BASE = (process.env.VTU_API_BASE || "").trim().replace(/\/+$/, "");
 const VTU_API_KEY = (process.env.VTU_API_KEY || "").trim();
+const VTU_IS_TEST_KEY = VTU_API_KEY.startsWith("vtu_sk_test_");
+const VTU_IS_LIVE_KEY = VTU_API_KEY.startsWith("vtu_sk_live_");
+const VTU_API_BASE = (
+  process.env.VTU_API_BASE ||
+  (VTU_IS_TEST_KEY ? "https://sandbox.vtu.ng/v1" : "https://api.vtu.ng/v1")
+)
+  .trim()
+  .replace(/\/+$/, "");
+const VTU_WEBHOOK_SECRET = (process.env.VTU_WEBHOOK_SECRET || "").trim();
 const VTU_AUTH_SCHEME = (process.env.VTU_AUTH_SCHEME || "Bearer").trim();
-const VTU_DATA_ENDPOINT_PATH = process.env.VTU_DATA_ENDPOINT_PATH || "/data";
-const VTU_AIRTIME_ENDPOINT_PATH = process.env.VTU_AIRTIME_ENDPOINT_PATH || "/airtime";
+const VTU_DATA_ENDPOINT_PATH = process.env.VTU_DATA_ENDPOINT_PATH || "/bills/data";
+const VTU_AIRTIME_ENDPOINT_PATH = process.env.VTU_AIRTIME_ENDPOINT_PATH || "/bills/airtime";
+const DEFAULT_VTU_NETWORK_SLUGS = {
+  MTN: "mtn",
+  AIRTEL: "airtel",
+  GLO: "glo",
+  "9MOBILE": "t2mobile",
+};
+
+function getVtuEnvironment() {
+  if (VTU_API_BASE.includes("sandbox.vtu.ng")) return "sandbox";
+  if (VTU_API_BASE.includes("api.vtu.ng")) return "live";
+  return VTU_API_BASE ? "custom" : "none";
+}
+
+function deterministicUuidV4(seed) {
+  const bytes = Buffer.from(
+    crypto.createHash("sha256").update(String(seed)).digest().subarray(0, 16)
+  );
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const h = bytes.toString("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
+}
+
+function extractVtuStatus(vtuJson) {
+  const txObj = vtuJson?.data?.transaction || vtuJson?.transaction || vtuJson?.data || vtuJson;
+  const rawStatus =
+    typeof txObj?.status === "object" && txObj?.status !== null
+      ? txObj.status.value || txObj.status.name
+      : txObj?.status;
+  return String(rawStatus || "").trim().toLowerCase();
+}
+
+function verifyVtuSignature(req, rawBodyBuffer) {
+  const secret = VTU_WEBHOOK_SECRET || VTU_API_KEY;
+  if (!secret) return { ok: false, reason: "VTU_API_KEY / VTU_WEBHOOK_SECRET not configured" };
+  let sig = String(
+    req.headers["x-vtu-signature-256"] || req.headers["x-vtu-signature"] || ""
+  ).trim();
+  if (!sig) return { ok: false, reason: "Missing X-VTU-Signature-256 header" };
+  if (sig.toLowerCase().startsWith("sha256=")) sig = sig.slice(7).trim();
+  const expected = crypto.createHmac("sha256", secret).update(rawBodyBuffer).digest("hex");
+  if (!timingSafeHexEqual(expected, sig)) {
+    return { ok: false, reason: "Invalid VTU webhook signature" };
+  }
+  return { ok: true };
+}
 
 function safeParseJsonMap(raw) {
   if (!raw || !raw.trim()) return {};
@@ -246,6 +300,9 @@ app.get("/health", (_req, res) => {
     vaEndpointPath: QUIVONG_VA_ENDPOINT_PATH,
     vaBanks: QUIVONG_VA_BANKS,
     vtuConfigured: Boolean(VTU_API_BASE && VTU_API_KEY),
+    vtuProvider: VTU_API_BASE.includes("vtu.ng") ? "vtu.ng" : "custom",
+    vtuEnvironment: getVtuEnvironment(),
+    vtuHasWebhookSecret: Boolean(VTU_WEBHOOK_SECRET || VTU_API_KEY),
     databaseId: FIRESTORE_DATABASE_ID,
   });
 });
@@ -429,6 +486,170 @@ app.post(
     } catch (err) {
       console.error("[QuivoNg Webhook Error]", err.message);
       return res.status(500).json({ success: false, message: "Failed to process deposit." });
+    }
+  }
+);
+
+// --- 1B. VTU.NG WEBHOOK (RAW BODY REQUIRED FOR HMAC-SHA256) ---
+app.post(
+  "/webhooks/vtu",
+  express.raw({ type: "application/json", limit: "256kb" }),
+  async (req, res) => {
+    const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    const verification = verifyVtuSignature(req, rawBody);
+    if (!verification.ok) {
+      return res.status(401).json({ success: false, message: verification.reason });
+    }
+
+    let payload;
+    try {
+      payload = JSON.parse(rawBody.toString("utf8"));
+    } catch {
+      return res.status(400).json({ success: false, message: "Invalid JSON payload." });
+    }
+
+    const eventType = String(
+      req.headers["x-vtu-event"] || payload.event || payload.type || ""
+    )
+      .trim()
+      .toLowerCase();
+    const deliveryId = String(req.headers["x-vtu-delivery"] || "").trim().slice(0, 128);
+    const data = payload.data?.transaction || payload.transaction || payload.data || payload;
+    const reference = String(data.reference || payload.reference || "").trim().slice(0, 128);
+    const rawStatus =
+      typeof data.status === "object" && data.status !== null
+        ? data.status.value
+        : data.status;
+    const status = String(rawStatus || "").trim().toLowerCase();
+
+    // Ignore manual ping tests cleanly with 200 OK
+    if (eventType.includes("ping") || eventType.includes("test") || (!reference && !deliveryId)) {
+      return res.status(200).json({ success: true, ignored: true });
+    }
+
+    const isCompleted = eventType === "transaction.completed" || status === "completed";
+    const isFailedFinal =
+      eventType === "transaction.failed" ||
+      eventType === "transaction.refunded" ||
+      eventType === "transaction.cancelled" ||
+      status === "failed" ||
+      status === "refunded" ||
+      status === "cancelled";
+
+    if (!isCompleted && !isFailedFinal) {
+      return res.status(200).json({ success: true, ignored: true, status: status || eventType });
+    }
+
+    try {
+      const dedupKey = deliveryId || `${eventType}:${reference}`;
+      const safeId = crypto.createHash("sha256").update(dedupKey).digest("hex").slice(0, 40);
+      const webhookDocRef = db.collection("processed_webhooks").doc(`vtu_${safeId}`);
+
+      let orderDoc = null;
+      if (reference) {
+        const q = await db
+          .collection("data_orders")
+          .where("gatewayReference", "==", reference)
+          .limit(1)
+          .get();
+        if (!q.empty) orderDoc = q.docs[0];
+      }
+      if (!orderDoc) {
+        return res.status(200).json({
+          success: true,
+          ignored: true,
+          reason: "No matching data_order found for reference",
+        });
+      }
+
+      const orderRef = orderDoc.ref;
+      await db.runTransaction(async (tx) => {
+        const seen = await tx.get(webhookDocRef);
+        if (seen.exists) return;
+
+        const freshOrder = await tx.get(orderRef);
+        if (!freshOrder.exists) return;
+        const order = freshOrder.data();
+        const amountNgn = Number(order.priceNgn || 0);
+
+        tx.set(webhookDocRef, {
+          provider: "vtu.ng",
+          event: eventType || status,
+          reference,
+          orderId: orderRef.id,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+
+        // Only transition PENDING orders (prevents duplicate refunds or overwriting COMPLETED)
+        if (order.status !== "PENDING") return;
+
+        if (isCompleted) {
+          tx.update(orderRef, {
+            status: "COMPLETED",
+            adminNote: `Confirmed delivered by VTU.ng (${reference})`.slice(0, 300),
+            processedByUid: "SYSTEM_VTU",
+            processedByName: "VTU.ng Webhook",
+            processedAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+          tx.set(db.collection("notifications").doc(newId("ntf")), {
+            recipientUid: order.buyerUid,
+            title: `${order.network} Order Delivered`,
+            message: `${order.bundleLabel} sent to ${order.phoneNumber}. Ref: ${reference}`.slice(0, 300),
+            type: "DATA_ORDER_UPDATED",
+            read: false,
+            referenceId: orderRef.id,
+            createdAt: FieldValue.serverTimestamp(),
+          });
+        } else {
+          const walletRef = db.collection("wallets").doc(order.buyerUid);
+          const wSnap = await tx.get(walletRef);
+          tx.update(orderRef, {
+            status: "REJECTED",
+            adminNote: `VTU.ng ${status || eventType} — auto-refunded`.slice(0, 300),
+            processedByUid: "SYSTEM_VTU",
+            processedByName: "VTU.ng Webhook",
+            processedAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+          if (wSnap.exists && amountNgn > 0 && order.paymentMethod === "WALLET") {
+            const before = Number(wSnap.data().balanceNgn || 0);
+            const after = before + amountNgn;
+            tx.update(walletRef, {
+              balanceNgn: after,
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+            tx.set(db.collection("wallet_transactions").doc(newId("tx")), {
+              userId: order.buyerUid,
+              userName: String(order.buyerName || "User").slice(0, 80),
+              type: "REFUND",
+              direction: "CREDIT",
+              amountNgn,
+              balanceBeforeNgn: before,
+              balanceAfterNgn: after,
+              reference: orderRef.id,
+              description: `Auto-refund for ${status || eventType} ${order.bundleLabel}`.slice(0, 300),
+              status: "COMPLETED",
+              actorUid: "SYSTEM_VTU",
+              createdAt: FieldValue.serverTimestamp(),
+            });
+          }
+          tx.set(db.collection("notifications").doc(newId("ntf")), {
+            recipientUid: order.buyerUid,
+            title: "Order Failed — Refunded",
+            message: `${order.bundleLabel} could not be completed. ₦${amountNgn.toLocaleString("en-NG")} refunded to your wallet.`.slice(0, 300),
+            type: "DATA_ORDER_UPDATED",
+            read: false,
+            referenceId: orderRef.id,
+            createdAt: FieldValue.serverTimestamp(),
+          });
+        }
+      });
+
+      return res.status(200).json({ success: true });
+    } catch (err) {
+      console.error("[VTU.ng Webhook Error]", err.message);
+      return res.status(500).json({ success: false, message: "Failed to process VTU webhook." });
     }
   }
 );
@@ -667,22 +888,42 @@ async function handleVtuFulfillment(req, res, orderType) {
     return res.status(400).json({ success: false, message: "Order amount is invalid." });
   }
 
+  if (VTU_IS_LIVE_KEY && VTU_API_BASE.includes("sandbox.vtu.ng")) {
+    return res.status(500).json({
+      success: false,
+      message: "Environment mismatch: live VTU.ng key cannot be used with sandbox.vtu.ng.",
+    });
+  }
+  if (VTU_IS_TEST_KEY && VTU_API_BASE.includes("api.vtu.ng")) {
+    return res.status(500).json({
+      success: false,
+      message: "Environment mismatch: sandbox VTU.ng key cannot be used with api.vtu.ng.",
+    });
+  }
+
   try {
-    const resolvedNetwork = VTU_NETWORK_ID_MAP[network] ?? network;
-    const resolvedPlanId = VTU_DATA_PLAN_MAP[order.bundleId || bundleId] ?? (order.bundleId || bundleId);
+    const resolvedNetwork =
+      VTU_NETWORK_ID_MAP[network] ?? DEFAULT_VTU_NETWORK_SLUGS[network] ?? network.toLowerCase();
+    const rawBundleId = order.bundleId || bundleId;
+    const resolvedPlanId = VTU_DATA_PLAN_MAP[rawBundleId] ?? rawBundleId;
     const authHeaderValue =
       VTU_AUTH_SCHEME.toLowerCase() === "token" ? `Token ${VTU_API_KEY}` : `Bearer ${VTU_API_KEY}`;
+    const idempotencyKey = String(order.idempotencyKey || deterministicUuidV4(`baqeer-vtu:${orderId}`));
 
+    // VTU.ng Partner API v1 payload schema
     const vendPayload =
       orderType === "AIRTIME"
-        ? { reference: orderId, network: resolvedNetwork, phoneNumber, amount: amountNgn }
-        : {
-            reference: orderId,
+        ? {
             network: resolvedNetwork,
-            phoneNumber,
-            bundleId: resolvedPlanId,
-            plan: resolvedPlanId,
+            phone: phoneNumber,
             amount: amountNgn,
+            ported: false,
+          }
+        : {
+            network: resolvedNetwork,
+            phone: phoneNumber,
+            variation_code: resolvedPlanId,
+            ported: false,
           };
 
     const vtuRes = await fetch(vtuUrl, {
@@ -691,33 +932,49 @@ async function handleVtuFulfillment(req, res, orderType) {
         "Content-Type": "application/json",
         Accept: "application/json",
         Authorization: authHeaderValue,
+        "Idempotency-Key": idempotencyKey,
       },
       body: JSON.stringify(vendPayload),
     });
 
     const vtuJson = await vtuRes.json().catch(() => ({}));
-    const delivered =
-      vtuRes.ok &&
-      vtuJson.success !== false &&
-      !String(vtuJson.status || "").toLowerCase().includes("fail");
-    const ref = String(
-      vtuJson.reference || (vtuJson.data && vtuJson.data.reference) || orderId
-    ).slice(0, 128);
+    const txObj = vtuJson?.data?.transaction || vtuJson?.transaction || vtuJson?.data || vtuJson;
+    const vtuStatus = extractVtuStatus(vtuJson);
+    const ref = String(txObj?.reference || vtuJson?.reference || orderId).slice(0, 128);
+
+    const isCompleted = vtuRes.ok && vtuStatus === "completed";
+    const isProcessing =
+      vtuRes.ok && (vtuStatus === "processing" || vtuStatus === "pending" || (!vtuStatus && vtuRes.status === 201));
+    const isFinalRejected =
+      vtuRes.status === 400 ||
+      vtuRes.status === 403 ||
+      vtuRes.status === 422 ||
+      vtuStatus === "failed" ||
+      vtuStatus === "refunded" ||
+      vtuStatus === "cancelled";
+
     const providerMessage = String(
-      vtuJson.message || (delivered ? "Delivered successfully." : "VTU provider declined order.")
+      vtuJson?.message ||
+        vtuJson?.error ||
+        (isCompleted
+          ? "Delivered successfully."
+          : isProcessing
+          ? "Order accepted and processing with VTU.ng."
+          : "VTU.ng could not complete this order.")
     ).slice(0, 240);
 
     await db.runTransaction(async (tx) => {
       const freshOrder = await tx.get(orderRef);
       if (!freshOrder.exists || freshOrder.data().status !== "PENDING") return;
 
-      if (delivered) {
+      if (isCompleted) {
         tx.update(orderRef, {
           status: "COMPLETED",
           gatewayReference: ref,
-          adminNote: `Auto-delivered via VTU (${ref})`.slice(0, 300),
+          idempotencyKey,
+          adminNote: `Auto-delivered via VTU.ng (${ref})`.slice(0, 300),
           processedByUid: "SYSTEM_VTU",
-          processedByName: "Live VTU Server",
+          processedByName: "VTU.ng Live Server",
           processedAt: FieldValue.serverTimestamp(),
           updatedAt: FieldValue.serverTimestamp(),
         });
@@ -730,16 +987,25 @@ async function handleVtuFulfillment(req, res, orderType) {
           referenceId: orderId,
           createdAt: FieldValue.serverTimestamp(),
         });
-      } else {
-        // Automatic wallet refund on confirmed VTU failure
+      } else if (isProcessing) {
+        // NEVER retry or refund while VTU.ng reports processing — await webhook or verify via GET /transactions/{ref}
+        tx.update(orderRef, {
+          gatewayReference: ref,
+          idempotencyKey,
+          adminNote: `Processing with VTU.ng (${ref})`.slice(0, 300),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      } else if (isFinalRejected) {
+        // Automatic wallet refund ONLY on confirmed final failure or 400/403/422 rejection
         const walletRef = db.collection("wallets").doc(order.buyerUid);
         const wSnap = await tx.get(walletRef);
         tx.update(orderRef, {
           status: "REJECTED",
           gatewayReference: ref,
-          adminNote: `VTU failed & refunded: ${providerMessage}`.slice(0, 300),
+          idempotencyKey,
+          adminNote: `VTU.ng failed & refunded: ${providerMessage}`.slice(0, 300),
           processedByUid: "SYSTEM_VTU",
-          processedByName: "Live VTU Server",
+          processedByName: "VTU.ng Live Server",
           processedAt: FieldValue.serverTimestamp(),
           updatedAt: FieldValue.serverTimestamp(),
         });
@@ -777,17 +1043,29 @@ async function handleVtuFulfillment(req, res, orderType) {
       }
     });
 
-    return res.status(delivered ? 200 : 502).json({
-      success: delivered,
+    if (isCompleted || isProcessing) {
+      return res.status(200).json({
+        success: true,
+        status: isCompleted ? "completed" : "processing",
+        reference: ref,
+        message: providerMessage,
+      });
+    }
+
+    return res.status(isFinalRejected ? 502 : 202).json({
+      success: false,
+      status: vtuStatus || "pending",
       reference: ref,
-      message: providerMessage,
+      message: isFinalRejected
+        ? providerMessage
+        : `VTU.ng returned HTTP ${vtuRes.status}; order left pending for safe reconciliation.`,
     });
   } catch (err) {
-    console.error("[VTU Error]", err.message);
+    console.error("[VTU.ng Error]", err.message);
     return res.status(502).json({
       success: false,
       reference: orderId,
-      message: "Live VTU connection error; order remains pending for retry.",
+      message: "Live VTU.ng connection error; order remains pending for safe reconciliation.",
     });
   }
 }
@@ -799,6 +1077,62 @@ app.post("/vtu/data", requireActiveUser, (req, res) =>
 app.post("/vtu/airtime", requireActiveUser, (req, res) =>
   handleVtuFulfillment(req, res, "AIRTIME")
 );
+
+// Helper: Fetch live VTU.ng data plans (variation_code & pricing) without exposing VTU_API_KEY
+app.get("/vtu/plans", requireActiveUser, async (req, res) => {
+  if (!VTU_API_BASE || !VTU_API_KEY) {
+    return res.status(503).json({ success: false, message: "VTU_API_KEY not configured." });
+  }
+  const network = String(req.query.network || "MTN").trim().toUpperCase();
+  if (!ALLOWED_NETWORKS.has(network)) {
+    return res.status(400).json({ success: false, message: "Unsupported network." });
+  }
+  const slug =
+    VTU_NETWORK_ID_MAP[network] ?? DEFAULT_VTU_NETWORK_SLUGS[network] ?? network.toLowerCase();
+  const plansUrl = `${VTU_API_BASE}/bills/data-plans?network=${encodeURIComponent(slug)}`;
+  if (!isSafeHttpsUrl(plansUrl)) {
+    return res.status(500).json({ success: false, message: "Invalid VTU_API_BASE URL." });
+  }
+  try {
+    const r = await fetch(plansUrl, {
+      headers: {
+        Accept: "application/json",
+        Authorization: `Bearer ${VTU_API_KEY}`,
+      },
+    });
+    const json = await r.json().catch(() => ({}));
+    return res.status(r.ok ? 200 : 502).json(json);
+  } catch (err) {
+    return res.status(502).json({ success: false, message: "Could not fetch VTU.ng data plans." });
+  }
+});
+
+// Helper: Admin-only check of live VTU.ng wallet balance
+app.get("/vtu/balance", requireActiveUser, async (req, res) => {
+  const isAdmin = req.user.role === "ADMIN" || req.user.role === "SUPER_ADMIN";
+  if (!isAdmin) {
+    return res.status(403).json({ success: false, message: "Admin access required." });
+  }
+  if (!VTU_API_BASE || !VTU_API_KEY) {
+    return res.status(503).json({ success: false, message: "VTU_API_KEY not configured." });
+  }
+  const walletUrl = `${VTU_API_BASE}/wallet`;
+  if (!isSafeHttpsUrl(walletUrl)) {
+    return res.status(500).json({ success: false, message: "Invalid VTU_API_BASE URL." });
+  }
+  try {
+    const r = await fetch(walletUrl, {
+      headers: {
+        Accept: "application/json",
+        Authorization: `Bearer ${VTU_API_KEY}`,
+      },
+    });
+    const json = await r.json().catch(() => ({}));
+    return res.status(r.ok ? 200 : 502).json(json);
+  } catch (err) {
+    return res.status(502).json({ success: false, message: "Could not fetch VTU.ng wallet balance." });
+  }
+});
 
 // --- 4. INSTANT ATOMIC WIFI VOUCHER PURCHASE FROM WALLET ---
 app.post("/vouchers/purchase", requireActiveUser, async (req, res) => {

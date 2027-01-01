@@ -67,11 +67,19 @@ fun AgentVouchersScreen(
     onMarkStatus: (Voucher, VoucherStatus, String) -> Unit
 ) {
     val context = LocalContext.current
-    var filter by remember { mutableStateOf("ALL") }
+    var filter by remember { mutableStateOf("ACTIVE") }
     var flaggingVoucher by remember { mutableStateOf<Voucher?>(null) }
 
-    val filtered = remember(vouchers, filter) {
-        vouchers.filter { filter == "ALL" || it.status == filter }
+    // Vouchers marked Working are cleared from the agent's active list immediately
+    // (they remain stored in Firestore for Admin reports and audit history).
+    val activeVouchers = remember(vouchers) {
+        vouchers.filter { it.parsedStatus != VoucherStatus.WORKING }
+    }
+    val filtered = remember(activeVouchers, filter) {
+        when (filter) {
+            "ACTIVE" -> activeVouchers
+            else -> activeVouchers.filter { it.status == filter }
+        }
     }
 
     LazyColumn(
@@ -84,8 +92,8 @@ fun AgentVouchersScreen(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf("ALL", "ASSIGNED", "WORKING", "NOT_WORKING").forEach { st ->
-                    val count = if (st == "ALL") vouchers.size else vouchers.count { it.status == st }
+                listOf("ACTIVE", "ASSIGNED", "NOT_WORKING").forEach { st ->
+                    val count = if (st == "ACTIVE") activeVouchers.size else activeVouchers.count { it.status == st }
                     FilterChip(
                         selected = filter == st,
                         onClick = { filter = st },
@@ -98,9 +106,13 @@ fun AgentVouchersScreen(
 
         if (filtered.isEmpty()) {
             item {
+                val allCleared = filter == "ACTIVE" && vouchers.isNotEmpty()
                 EmptyStateCard(
-                    title = "No Vouchers Yet",
-                    subtitle = "Approved voucher codes appear here immediately after Admin approval.",
+                    title = if (allCleared) "All Vouchers Cleared" else "No Vouchers Yet",
+                    subtitle = if (allCleared)
+                        "Every voucher marked Working has been removed from your active list."
+                    else
+                        "Approved or purchased voucher codes appear here immediately.",
                     icon = Icons.Outlined.ConfirmationNumber
                 )
             }

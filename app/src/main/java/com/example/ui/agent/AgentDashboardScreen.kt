@@ -106,6 +106,7 @@ fun AgentDashboardScreen(
     var pendingPinAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
 
     val pendingCount = myRequests.count { it.parsedStatus == RequestStatus.PENDING }
+    val activeVoucherCount = myVouchers.count { it.parsedStatus != VoucherStatus.WORKING }
     val workingCount = myVouchers.count { it.parsedStatus == VoucherStatus.WORKING }
     val defectiveCount = myVouchers.count { it.parsedStatus == VoucherStatus.NOT_WORKING }
 
@@ -162,7 +163,7 @@ fun AgentDashboardScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    KpiTile("Received Vouchers", myVouchers.size.toString(), Icons.Outlined.ConfirmationNumber, ChampagneGold, Modifier.weight(1f))
+                    KpiTile("Active Vouchers", activeVoucherCount.toString(), Icons.Outlined.ConfirmationNumber, ChampagneGold, Modifier.weight(1f))
                     KpiTile("Pending Requests", pendingCount.toString(), Icons.Outlined.PendingActions, WarningAmber, Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

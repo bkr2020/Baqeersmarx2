@@ -28,15 +28,17 @@ services:
       - key: QUIVONG_VA_BANKS
         value: palmpay,moniepoint,wema
       - key: VTU_API_BASE
-        sync: false
+        value: https://api.vtu.ng/v1
       - key: VTU_API_KEY
+        sync: false
+      - key: VTU_WEBHOOK_SECRET
         sync: false
       - key: VTU_AUTH_SCHEME
         value: Bearer
       - key: VTU_DATA_ENDPOINT_PATH
-        value: /data
+        value: /bills/data
       - key: VTU_AIRTIME_ENDPOINT_PATH
-        value: /airtime
+        value: /bills/airtime
       - key: VTU_DATA_PLAN_MAP_JSON
         sync: false
       - key: VTU_NETWORK_ID_MAP_JSON

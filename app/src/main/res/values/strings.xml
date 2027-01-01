@@ -3,9 +3,11 @@
     <string name="brand_full_title">BAQEER SMARTX</string>
     <string name="brand_subtitle">WIFI VOUCHER STORE</string>
     <string name="brand_tagline">Enterprise Hotspot Inventory &amp; Agent Distribution</string>
-    <string name="sign_in_google">Sign in with Google</string>
+    <string name="sign_in_tab">Sign In</string>
+    <string name="create_account_tab">Create Account</string>
+    <string name="forgot_password">Forgot Password?</string>
     <string name="sign_out">Sign out</string>
-    <string name="security_notice">Protected by Google Identity &amp; Role-Based Access Control</string>
+    <string name="security_notice">Protected by Email &amp; Password Auth &amp; Role-Based Access Control</string>
     <string name="pending_activation_title">Account Pending Activation</string>
     <string name="pending_activation_body">Your account has been registered securely as an Agent. An Administrator must activate your access before you can request WiFi vouchers.</string>
     <string name="suspended_title">Account Suspended</string>
