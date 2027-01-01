@@ -161,7 +161,7 @@ service cloud.firestore {
       return data.recipientUid is string && data.recipientUid.size() >= 1 && data.recipientUid.size() <= 128 &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
              data.message is string && data.message.size() >= 1 && data.message.size() <= 300 &&
-             data.type in ['REQUEST_SUBMITTED', 'REQUEST_APPROVED', 'REQUEST_REJECTED', 'LOW_STOCK', 'ACCOUNT_STATUS', 'DATA_ORDER_SUBMITTED', 'DATA_ORDER_UPDATED', 'WALLET_FUNDED', 'VIRTUAL_ACCOUNT_ASSIGNED', 'AIRTIME_ORDER_SUBMITTED'] &&
+             data.type in ['REQUEST_SUBMITTED', 'REQUEST_APPROVED', 'REQUEST_REJECTED', 'LOW_STOCK', 'ACCOUNT_STATUS', 'DATA_ORDER_SUBMITTED', 'DATA_ORDER_UPDATED', 'WALLET_FUNDED', 'VIRTUAL_ACCOUNT_ASSIGNED', 'AIRTIME_ORDER_SUBMITTED', 'SHOP_ORDER_SUBMITTED', 'SHOP_ORDER_UPDATED'] &&
              data.read is bool &&
              (!('referenceId' in data) || (data.referenceId is string && data.referenceId.size() <= 128)) &&
              isValidTimestamp(data.createdAt);
@@ -210,7 +210,7 @@ service cloud.firestore {
     function isValidWalletTransaction(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80 &&
-             data.type in ['DEPOSIT', 'DATA_PURCHASE', 'AIRTIME_PURCHASE', 'VOUCHER_PURCHASE', 'REFUND'] &&
+             data.type in ['DEPOSIT', 'DATA_PURCHASE', 'AIRTIME_PURCHASE', 'VOUCHER_PURCHASE', 'SHOP_PURCHASE', 'REFUND'] &&
              data.direction in ['CREDIT', 'DEBIT'] &&
              data.amountNgn is int && data.amountNgn > 0 && data.amountNgn <= 10000000 &&
              data.balanceBeforeNgn is int && data.balanceBeforeNgn >= 0 &&
@@ -444,7 +444,7 @@ service cloud.firestore {
                        isValidNotification(incoming()) &&
                        incoming().read == false && (
                          isAdmin() ||
-                         (isActiveAgent() && incoming().type in ['REQUEST_SUBMITTED', 'DATA_ORDER_SUBMITTED', 'AIRTIME_ORDER_SUBMITTED', 'VIRTUAL_ACCOUNT_ASSIGNED'] && incoming().recipientUid == 'ADMIN_TEAM')
+                         (isActiveAgent() && incoming().type in ['REQUEST_SUBMITTED', 'DATA_ORDER_SUBMITTED', 'AIRTIME_ORDER_SUBMITTED', 'VIRTUAL_ACCOUNT_ASSIGNED', 'SHOP_ORDER_SUBMITTED'] && incoming().recipientUid == 'ADMIN_TEAM')
                        );
 
       allow update: if isSignedIn() &&
@@ -566,11 +566,358 @@ service cloud.firestore {
                          (hasActiveUserDoc() &&
                           incoming().userId == request.auth.uid &&
                           incoming().direction == 'DEBIT' &&
-                          incoming().type in ['DATA_PURCHASE', 'AIRTIME_PURCHASE', 'VOUCHER_PURCHASE'] &&
+                          incoming().type in ['DATA_PURCHASE', 'AIRTIME_PURCHASE', 'VOUCHER_PURCHASE', 'SHOP_PURCHASE'] &&
                           incoming().balanceAfterNgn == incoming().balanceBeforeNgn - incoming().amountNgn)
                        );
 
       allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // BAQEER SMARTX LIMITED — ULTIMATE COMMERCE ECOSYSTEM (COLLECTIONS 13..25)
+    // =========================================================================
+
+    function isApprovedSeller() {
+      return hasActiveUserDoc() &&
+             exists(/databases/$(database)/documents/shop_sellers/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/shop_sellers/$(request.auth.uid)).data.status == 'APPROVED';
+    }
+
+    function isValidShopProduct(data) {
+      return data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 40 &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 600)) &&
+             data.category is string && data.category.size() >= 2 && data.category.size() <= 40 &&
+             (!('variantLabel' in data) || (data.variantLabel is string && data.variantLabel.size() <= 60)) &&
+             data.costPriceNgn is int && data.costPriceNgn >= 0 && data.costPriceNgn <= 100000000 &&
+             data.wholesalePriceNgn is int && data.wholesalePriceNgn >= 0 && data.wholesalePriceNgn <= 100000000 &&
+             data.retailPriceNgn is int && data.retailPriceNgn >= 0 && data.retailPriceNgn <= 100000000 &&
+             data.discountPriceNgn is int && data.discountPriceNgn >= 0 && data.discountPriceNgn <= 100000000 &&
+             data.stockQty is int && data.stockQty >= 0 && data.stockQty <= 10000000 &&
+             data.lowStockThreshold is int && data.lowStockThreshold >= 0 &&
+             data.branchId is string && data.branchId.size() >= 1 && data.branchId.size() <= 64 &&
+             data.sellerUid is string && data.sellerUid.size() >= 1 && data.sellerUid.size() <= 128 &&
+             data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 80 &&
+             (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 400)) &&
+             data.featured is bool &&
+             data.active is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidShopOrder(data) {
+      return data.orderNumber is string && data.orderNumber.size() >= 4 && data.orderNumber.size() <= 40 &&
+             data.channel in ['STOREFRONT', 'POS'] &&
+             data.buyerUid is string && data.buyerUid.size() >= 1 && data.buyerUid.size() <= 128 &&
+             data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 80 &&
+             (!('buyerPhone' in data) || (data.buyerPhone is string && data.buyerPhone.size() <= 30)) &&
+             (!('deliveryAddress' in data) || (data.deliveryAddress is string && data.deliveryAddress.size() <= 240)) &&
+             data.itemsSummary is string && data.itemsSummary.size() >= 1 && data.itemsSummary.size() <= 600 &&
+             data.itemCount is int && data.itemCount >= 1 && data.itemCount <= 10000 &&
+             data.subtotalNgn is int && data.subtotalNgn >= 0 &&
+             data.discountNgn is int && data.discountNgn >= 0 &&
+             data.deliveryFeeNgn is int && data.deliveryFeeNgn >= 0 &&
+             data.totalNgn is int && data.totalNgn >= 0 &&
+             data.totalCostNgn is int && data.totalCostNgn >= 0 &&
+             (!('couponCode' in data) || (data.couponCode is string && data.couponCode.size() <= 40)) &&
+             data.paymentMethod in ['WALLET', 'BANK_TRANSFER', 'CASH', 'POS_CARD', 'COD'] &&
+             data.branchId is string && data.branchId.size() >= 1 && data.branchId.size() <= 64 &&
+             data.status in ['PENDING', 'PAID', 'PROCESSING', 'DISPATCHED', 'DELIVERED', 'CANCELLED', 'REFUNDED'] &&
+             (!('timelineNote' in data) || (data.timelineNote is string && data.timelineNote.size() <= 300)) &&
+             data.sellerCommissionNgn is int && data.sellerCommissionNgn >= 0 &&
+             data.handledByUid is string && data.handledByUid.size() <= 128 &&
+             data.handledByName is string && data.handledByName.size() <= 80 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- 13. SHOP PRODUCTS ---
+    match /shop_products/{productId} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isValidId(productId) &&
+                       isValidShopProduct(incoming()) && (
+                         isAdmin() ||
+                         (isApprovedSeller() && incoming().sellerUid == request.auth.uid)
+                       );
+
+      allow update: if isValidId(productId) &&
+                       isValidShopProduct(incoming()) &&
+                       incoming().createdAt == existing().createdAt && (
+                         isAdmin() ||
+                         (isApprovedSeller() && existing().sellerUid == request.auth.uid && incoming().sellerUid == existing().sellerUid) ||
+                         // Signed-in buyer may strictly decrement stockQty during atomic checkout transaction
+                         (hasActiveUserDoc() &&
+                          incoming().stockQty < existing().stockQty &&
+                          incoming().stockQty >= 0 &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['stockQty', 'updatedAt']))
+                       );
+
+      allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    // --- 14. SHOP ORDERS ---
+    match /shop_orders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && (isAdmin() || existing().buyerUid == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.buyerUid == request.auth.uid);
+
+      allow create: if hasActiveUserDoc() &&
+                       isValidId(orderId) &&
+                       isValidShopOrder(incoming()) && (
+                         isAdmin() ||
+                         (incoming().buyerUid == request.auth.uid &&
+                          incoming().channel == 'STOREFRONT' &&
+                          incoming().status in ['PENDING', 'PAID'])
+                       );
+
+      allow update: if isAdmin() &&
+                       isValidId(orderId) &&
+                       isValidShopOrder(incoming()) &&
+                       incoming().buyerUid == existing().buyerUid &&
+                       incoming().orderNumber == existing().orderNumber &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'timelineNote', 'handledByUid', 'handledByName', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // --- 15. MULTI-VENDOR SELLERS ---
+    match /shop_sellers/{sellerId} {
+      allow get: if isSignedIn() && isValidId(sellerId) && (isAdmin() || existing().ownerUid == request.auth.uid || sellerId == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+
+      allow create: if hasActiveUserDoc() &&
+                       isValidId(sellerId) &&
+                       sellerId == request.auth.uid &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().businessName is string && incoming().businessName.size() >= 2 && incoming().businessName.size() <= 80 &&
+                       incoming().ownerName is string && incoming().ownerName.size() >= 1 && incoming().ownerName.size() <= 80 &&
+                       incoming().status == 'PENDING' &&
+                       incoming().commissionPercent is int && incoming().commissionPercent >= 0 && incoming().commissionPercent <= 50 &&
+                       incoming().totalSalesNgn == 0 &&
+                       incoming().pendingPayoutNgn == 0 &&
+                       incoming().paidOutNgn == 0 &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow update: if isAdmin() &&
+                       isValidId(sellerId) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().status in ['PENDING', 'APPROVED', 'SUSPENDED'] &&
+                       incoming().commissionPercent is int && incoming().commissionPercent >= 0 && incoming().commissionPercent <= 50 &&
+                       incoming().totalSalesNgn is int && incoming().totalSalesNgn >= 0 &&
+                       incoming().pendingPayoutNgn is int && incoming().pendingPayoutNgn >= 0 &&
+                       incoming().paidOutNgn is int && incoming().paidOutNgn >= 0 &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow delete: if isSuperAdmin() && isValidId(sellerId);
+    }
+
+    // --- 16. CRM CUSTOMERS ---
+    match /shop_customers/{customerId} {
+      allow get, list: if isAdmin();
+
+      allow create: if hasActiveUserDoc() &&
+                       isValidId(customerId) &&
+                       incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 80 &&
+                       incoming().totalSpendNgn is int && incoming().totalSpendNgn >= 0 &&
+                       incoming().orderCount is int && incoming().orderCount >= 0 &&
+                       incoming().segment in ['NEW', 'REGULAR', 'VIP'] &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       (isAdmin() || customerId == request.auth.uid);
+
+      allow update: if hasActiveUserDoc() &&
+                       isValidId(customerId) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().totalSpendNgn is int && incoming().totalSpendNgn >= 0 &&
+                       incoming().orderCount is int && incoming().orderCount >= 0 &&
+                       incoming().segment in ['NEW', 'REGULAR', 'VIP'] &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       (isAdmin() || (customerId == request.auth.uid && incoming().totalSpendNgn >= existing().totalSpendNgn));
+
+      allow delete: if isSuperAdmin() && isValidId(customerId);
+    }
+
+    // --- 17. SUPPORT TICKETS ---
+    match /shop_tickets/{ticketId} {
+      allow get: if isSignedIn() && isValidId(ticketId) && (isAdmin() || existing().userUid == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userUid == request.auth.uid);
+
+      allow create: if hasActiveUserDoc() &&
+                       isValidId(ticketId) &&
+                       incoming().userUid == request.auth.uid &&
+                       incoming().subject is string && incoming().subject.size() >= 2 && incoming().subject.size() <= 100 &&
+                       incoming().message is string && incoming().message.size() >= 2 && incoming().message.size() <= 600 &&
+                       incoming().status == 'OPEN' &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow update: if isAdmin() &&
+                       isValidId(ticketId) &&
+                       incoming().userUid == existing().userUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().status in ['OPEN', 'ANSWERED', 'CLOSED'] &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow delete: if isAdmin() && isValidId(ticketId);
+    }
+
+    // --- 18. DOUBLE-ENTRY ACCOUNTING JOURNAL (IMMUTABLE) ---
+    match /shop_journal/{entryId} {
+      allow get, list: if isAdmin();
+
+      allow create: if hasActiveUserDoc() &&
+                       isValidId(entryId) &&
+                       incoming().actorUid == request.auth.uid &&
+                       incoming().debitAccount is string && incoming().debitAccount.size() >= 2 && incoming().debitAccount.size() <= 60 &&
+                       incoming().creditAccount is string && incoming().creditAccount.size() >= 2 && incoming().creditAccount.size() <= 60 &&
+                       incoming().amountNgn is int && incoming().amountNgn > 0 &&
+                       incoming().description is string && incoming().description.size() >= 2 && incoming().description.size() <= 240 &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       (isAdmin() || incoming().category == 'SALES');
+
+      allow update, delete: if false;
+    }
+
+    // --- 19. EXPENSES ---
+    match /shop_expenses/{expenseId} {
+      allow get, list: if isAdmin();
+
+      allow create: if isAdmin() &&
+                       isValidId(expenseId) &&
+                       incoming().actorUid == request.auth.uid &&
+                       incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 100 &&
+                       incoming().amountNgn is int && incoming().amountNgn > 0 &&
+                       isValidTimestamp(incoming().createdAt);
+
+      allow update, delete: if false;
+    }
+
+    // --- 20. DEBT MANAGEMENT (CUSTOMERS & SUPPLIERS) ---
+    match /shop_debts/{debtId} {
+      allow get, list: if isAdmin();
+
+      allow create: if isAdmin() &&
+                       isValidId(debtId) &&
+                       incoming().partyType in ['CUSTOMER', 'SUPPLIER'] &&
+                       incoming().partyName is string && incoming().partyName.size() >= 2 && incoming().partyName.size() <= 80 &&
+                       incoming().totalAmountNgn is int && incoming().totalAmountNgn > 0 &&
+                       incoming().paidAmountNgn is int && incoming().paidAmountNgn >= 0 &&
+                       incoming().remainingNgn is int && incoming().remainingNgn >= 0 &&
+                       incoming().remainingNgn == incoming().totalAmountNgn - incoming().paidAmountNgn &&
+                       incoming().status in ['OPEN', 'PARTIAL', 'PAID'] &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow update: if isAdmin() &&
+                       isValidId(debtId) &&
+                       incoming().partyType == existing().partyType &&
+                       incoming().totalAmountNgn == existing().totalAmountNgn &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().paidAmountNgn is int && incoming().paidAmountNgn >= existing().paidAmountNgn &&
+                       incoming().remainingNgn is int && incoming().remainingNgn >= 0 &&
+                       incoming().remainingNgn == incoming().totalAmountNgn - incoming().paidAmountNgn &&
+                       incoming().status in ['OPEN', 'PARTIAL', 'PAID'] &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow delete: if false;
+    }
+
+    // --- 21. DEBT PAYMENTS (IMMUTABLE HISTORY) ---
+    match /shop_debt_payments/{paymentId} {
+      allow get, list: if isAdmin();
+
+      allow create: if isAdmin() &&
+                       isValidId(paymentId) &&
+                       incoming().debtId is string && incoming().debtId.size() >= 1 &&
+                       incoming().amountNgn is int && incoming().amountNgn > 0 &&
+                       incoming().actorUid == request.auth.uid &&
+                       isValidTimestamp(incoming().createdAt);
+
+      allow update, delete: if false;
+    }
+
+    // --- 22. BRANCHES & STOCK TRANSFERS ---
+    match /shop_branches/{branchId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() &&
+                               isValidId(branchId) &&
+                               incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 80 &&
+                               isValidTimestamp(incoming().updatedAt);
+      allow delete: if isSuperAdmin() && isValidId(branchId);
+    }
+
+    match /shop_transfers/{transferId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(transferId) &&
+                       incoming().quantity is int && incoming().quantity > 0 &&
+                       incoming().actorUid == request.auth.uid &&
+                       isValidTimestamp(incoming().createdAt);
+      allow update, delete: if false;
+    }
+
+    // --- 23. DELIVERIES & LOGISTICS ---
+    match /shop_deliveries/{deliveryId} {
+      allow get: if isSignedIn() && isValidId(deliveryId) && (isAdmin() || existing().buyerUid == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.buyerUid == request.auth.uid);
+      allow create: if hasActiveUserDoc() &&
+                       isValidId(deliveryId) &&
+                       incoming().feeNgn is int && incoming().feeNgn >= 0 &&
+                       incoming().status in ['PENDING', 'ASSIGNED', 'IN_TRANSIT', 'DELIVERED', 'FAILED'] &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       (isAdmin() || incoming().buyerUid == request.auth.uid);
+      allow update: if isAdmin() &&
+                       isValidId(deliveryId) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().status in ['PENDING', 'ASSIGNED', 'IN_TRANSIT', 'DELIVERED', 'FAILED'] &&
+                       isValidTimestamp(incoming().updatedAt);
+      allow delete: if false;
+    }
+
+    // --- 24. CHINA IMPORTS & PROCUREMENT ---
+    match /shop_imports/{importId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(importId) &&
+                       incoming().quantity is int && incoming().quantity >= 1 &&
+                       incoming().rmbCostTotal is int && incoming().rmbCostTotal >= 0 &&
+                       incoming().ngnPerRmb is int && incoming().ngnPerRmb > 0 &&
+                       incoming().totalLandedCostNgn is int && incoming().totalLandedCostNgn >= 0 &&
+                       incoming().status in ['ORDERED', 'IN_TRANSIT', 'CUSTOMS', 'CLEARED', 'RECEIVED'] &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+      allow update: if isAdmin() &&
+                       isValidId(importId) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().status in ['ORDERED', 'IN_TRANSIT', 'CUSTOMS', 'CLEARED', 'RECEIVED'] &&
+                       isValidTimestamp(incoming().updatedAt);
+      allow delete: if isSuperAdmin() && isValidId(importId);
+    }
+
+    // --- 25. PROMOTIONS & STORE SETTINGS ---
+    match /shop_promotions/{promoId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() &&
+                               isValidId(promoId) &&
+                               incoming().code is string && incoming().code.size() >= 2 && incoming().code.size() <= 32 &&
+                               incoming().discountType in ['PERCENT', 'FIXED'] &&
+                               incoming().discountValue is int && incoming().discountValue > 0 &&
+                               isValidTimestamp(incoming().updatedAt);
+      allow delete: if isAdmin() && isValidId(promoId);
+    }
+
+    match /shop_settings/{settingId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() &&
+                               isValidId(settingId) &&
+                               incoming().businessName is string && incoming().businessName.size() >= 2 && incoming().businessName.size() <= 100 &&
+                               incoming().defaultLanguage in ['EN', 'HA'] &&
+                               isValidTimestamp(incoming().updatedAt);
+      allow delete: if false;
     }
   }
 }

@@ -24,11 +24,19 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
     else -> null
 }
 
-private fun friendlyAuthError(e: Throwable): String = when (e) {
+private fun friendlyAuthError(e: Throwable, isPasswordReset: Boolean = false): String = when (e) {
     is FirebaseAuthInvalidUserException ->
-        "No account found with this email. Tap Create Account to register."
+        if (isPasswordReset) {
+            "No password account found for this email. If you used Google Sign-In before, enable Email/Password in Firebase Console → Authentication → Sign-in method, then reset or create your password."
+        } else {
+            "No account found with this email. Tap Create Account to register."
+        }
     is FirebaseAuthInvalidCredentialsException ->
-        "Incorrect email or password. Please check and try again."
+        if (isPasswordReset) {
+            "Please enter a valid email address to receive the reset link."
+        } else {
+            "Incorrect email or password. If you signed in with Google before, tap Forgot Password to set a password."
+        }
     is FirebaseAuthUserCollisionException ->
         "An account with this email already exists. Please Sign In or use Forgot Password."
     is FirebaseAuthWeakPasswordException ->
@@ -37,13 +45,15 @@ private fun friendlyAuthError(e: Throwable): String = when (e) {
         "Network error. Please check your internet connection and try again."
     is FirebaseAuthException -> when (e.errorCode) {
         "ERROR_OPERATION_NOT_ALLOWED" ->
-            "Email/Password sign-in is not enabled yet in Firebase Console → Authentication → Sign-in method."
+            "Email/Password sign-in is disabled in Firebase Console → Authentication → Sign-in method. Enable it first to sign in or reset passwords."
         "ERROR_TOO_MANY_REQUESTS" ->
             "Too many attempts. Please wait a few minutes and try again."
         "ERROR_USER_DISABLED" ->
             "This account has been disabled. Please contact the administrator."
+        "ERROR_USER_NOT_FOUND" ->
+            "No account found for this email. Enable Email/Password in Firebase Console and try Create Account or set a password in Users."
         "ERROR_INVALID_CREDENTIAL" ->
-            "Incorrect email or password. Please check and try again."
+            "Incorrect email or password. If you used Google Sign-In before, tap Forgot Password to set a password."
         else -> e.localizedMessage ?: "Authentication failed. Please try again."
     }
     else -> e.localizedMessage ?: "Authentication failed. Please try again."
@@ -128,7 +138,7 @@ fun sendPasswordReset(
             throw e
         } catch (e: Exception) {
             Log.e("Auth", "Password reset failed", e)
-            onError(friendlyAuthError(e))
+            onError(friendlyAuthError(e, isPasswordReset = true))
         }
     }
 }

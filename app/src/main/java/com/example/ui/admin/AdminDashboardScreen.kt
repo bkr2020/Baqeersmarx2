@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.PendingActions
 import androidx.compose.material.icons.outlined.SignalCellularAlt
+import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -101,6 +102,7 @@ fun AdminDashboardScreen(
     onNavigateToRequests: () -> Unit,
     onNavigateToReports: () -> Unit,
     onOpenDataStore: () -> Unit = {},
+    onOpenCommerce: () -> Unit = {},
     onSavePlan: (planId: String, price: Double, currency: String, description: String, active: Boolean) -> Unit
 ) {
     val availableCount = vouchers.count { it.parsedStatus == VoucherStatus.AVAILABLE }
@@ -251,6 +253,59 @@ fun AdminDashboardScreen(
                         label = if (pendingDataOrders > 0) "$pendingDataOrders Pending" else "Open",
                         textColor = if (pendingDataOrders > 0) WarningAmber else ChampagneGold,
                         containerColor = if (pendingDataOrders > 0) WarningContainer else GoldContainer
+                    )
+                }
+            }
+        }
+
+        // Baqeer SmartX Commerce Ecosystem (Side Marketplace)
+        item {
+            VaultCard(
+                highlightGold = true,
+                onClick = onOpenCommerce,
+                modifier = Modifier.testTag("quick_open_commerce")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(GoldContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Outlined.Storefront,
+                                contentDescription = "SmartX Market",
+                                tint = ChampagneGold,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "SmartX Market • Kasuwa",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = ChampagneGold
+                            )
+                            Text(
+                                text = "Shop • POS • Inventory • Debts • China Imports",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
+                    }
+                    StatusPill(
+                        label = "NEW",
+                        textColor = VoidNavy,
+                        containerColor = RoyalGold
                     )
                 }
             }

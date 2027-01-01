@@ -42,6 +42,7 @@ import com.example.data.AccountStatus
 import com.example.data.SecurityLockStore
 import com.example.data.VoucherRepository
 import com.example.data.WalletRepository
+import com.example.data.configureAppCheck
 import com.example.data.signOutUser
 import com.example.ui.admin.AdminShell
 import com.example.ui.agent.AgentShell
@@ -68,6 +69,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)

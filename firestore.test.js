@@ -808,4 +808,273 @@ test("Wallets & immutable ledger: zero self-credit, owner debit-only, Admin cred
   );
 });
 
+test("Commerce Ecosystem: storefront checkout, RBAC isolation, debts, sellers, journal & China imports", async () => {
+  await seedBaseFixtures();
+  const unauth = testEnv.unauthenticatedContext().firestore();
+  const agentA = testEnv.authenticatedContext(AGENT_A_UID).firestore();
+  const agentB = testEnv.authenticatedContext(AGENT_B_UID).firestore();
+  const admin = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const t = pastDate(10000);
+
+  // Unauthenticated denied across commerce collections
+  await assertFails(unauth.collection("shop_products").get());
+  await assertFails(unauth.collection("shop_orders").get());
+  await assertFails(unauth.collection("shop_journal").get());
+  await assertFails(unauth.collection("shop_debts").get());
+  await assertFails(unauth.collection("shop_imports").get());
+
+  // Admin creates product; unapproved agent cannot create product
+  const productData = {
+    sku: "OUD-001",
+    name: "Oud Noir Royal Perfume",
+    description: "Luxury traditional fragrance 50ml",
+    category: "FRAGRANCES",
+    variantLabel: "50ml Bottle",
+    costPriceNgn: 8000,
+    wholesalePriceNgn: 12000,
+    retailPriceNgn: 15000,
+    discountPriceNgn: 0,
+    stockQty: 10,
+    lowStockThreshold: 3,
+    branchId: "MAIN",
+    sellerUid: "BAQEER",
+    sellerName: "Baqeer SmartX",
+    featured: true,
+    active: true,
+    createdAt: t,
+    updatedAt: t,
+  };
+  await assertFails(agentA.collection("shop_products").doc("prd_bad").set(productData));
+  await assertSucceeds(admin.collection("shop_products").doc("prd_1").set(productData));
+
+  // Signed-in agent can read catalog and strictly decrement stockQty during checkout
+  await assertSucceeds(agentA.collection("shop_products").get());
+  await assertSucceeds(
+    agentA.collection("shop_products").doc("prd_1").update({
+      stockQty: 9,
+      updatedAt: pastDate(8000),
+    })
+  );
+  // Buyer cannot increase stock or change retail price
+  await assertFails(
+    agentA.collection("shop_products").doc("prd_1").update({
+      stockQty: 99,
+      updatedAt: pastDate(7000),
+    })
+  );
+  await assertFails(
+    agentA.collection("shop_products").doc("prd_1").update({
+      retailPriceNgn: 100,
+      updatedAt: pastDate(7000),
+    })
+  );
+
+  // Storefront order placement, wallet SHOP_PURCHASE tx, SALES journal, customer upsert, delivery
+  await assertSucceeds(
+    agentA.collection("shop_orders").doc("ord_1").set({
+      orderNumber: "BSX-270101-ABCDE",
+      channel: "STOREFRONT",
+      buyerUid: AGENT_A_UID,
+      buyerName: "Agent Alpha",
+      buyerPhone: "08031234567",
+      deliveryAddress: "Kano Municipal",
+      itemsSummary: "1x Oud Noir Royal Perfume",
+      itemCount: 1,
+      subtotalNgn: 15000,
+      discountNgn: 0,
+      deliveryFeeNgn: 1500,
+      totalNgn: 16500,
+      totalCostNgn: 8000,
+      couponCode: "",
+      paymentMethod: "WALLET",
+      branchId: "MAIN",
+      status: "PAID",
+      timelineNote: "Order placed",
+      sellerCommissionNgn: 0,
+      handledByUid: AGENT_A_UID,
+      handledByName: "Agent Alpha",
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    agentA.collection("wallet_transactions").doc("tx_shop_1").set({
+      userId: AGENT_A_UID,
+      userName: "Agent Alpha",
+      type: "SHOP_PURCHASE",
+      direction: "DEBIT",
+      amountNgn: 16500,
+      balanceBeforeNgn: 20000,
+      balanceAfterNgn: 3500,
+      reference: "BSX-270101-ABCDE",
+      description: "SmartX Market order",
+      status: "COMPLETED",
+      actorUid: AGENT_A_UID,
+      createdAt: t,
+    })
+  );
+  await assertSucceeds(
+    agentA.collection("shop_journal").doc("jrn_sale_1").set({
+      reference: "BSX-270101-ABCDE",
+      description: "Sale BSX-270101-ABCDE",
+      debitAccount: "Customer Wallet Liability",
+      creditAccount: "Sales Revenue",
+      amountNgn: 16500,
+      category: "SALES",
+      actorUid: AGENT_A_UID,
+      actorName: "Agent Alpha",
+      createdAt: t,
+    })
+  );
+  await assertSucceeds(
+    agentA.collection("shop_customers").doc(AGENT_A_UID).set({
+      customerUid: AGENT_A_UID,
+      name: "Agent Alpha",
+      phone: "08031234567",
+      email: "agenta@baqeer.com",
+      segment: "NEW",
+      totalSpendNgn: 16500,
+      orderCount: 1,
+      notes: "",
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    agentA.collection("shop_deliveries").doc("dlv_1").set({
+      orderId: "ord_1",
+      orderNumber: "BSX-270101-ABCDE",
+      buyerUid: AGENT_A_UID,
+      customerName: "Agent Alpha",
+      zone: "Standard",
+      address: "Kano Municipal",
+      feeNgn: 1500,
+      riderName: "",
+      riderPhone: "",
+      status: "PENDING",
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // Cross-user isolation & admin-only financial/procurement ledgers
+  await assertFails(agentB.collection("shop_orders").doc("ord_1").get());
+  await assertFails(agentB.collection("shop_orders").get());
+  await assertFails(agentA.collection("shop_journal").get());
+  await assertFails(agentA.collection("shop_debts").get());
+  await assertFails(agentA.collection("shop_imports").get());
+  await assertFails(agentA.collection("shop_customers").get());
+  await assertSucceeds(agentA.collection("shop_orders").where("buyerUid", "==", AGENT_A_UID).get());
+
+  // Journal is immutable
+  await assertFails(admin.collection("shop_journal").doc("jrn_sale_1").update({ amountNgn: 1 }));
+  await assertFails(admin.collection("shop_journal").doc("jrn_sale_1").delete());
+
+  // Debt math invariant enforced
+  await assertFails(
+    admin.collection("shop_debts").doc("dbt_bad").set({
+      partyType: "CUSTOMER",
+      partyName: "Bad Math",
+      totalAmountNgn: 10000,
+      paidAmountNgn: 2000,
+      remainingNgn: 9999,
+      status: "PARTIAL",
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    admin.collection("shop_debts").doc("dbt_1").set({
+      partyType: "CUSTOMER",
+      partyName: "Musa Bello",
+      partyPhone: "08030000000",
+      description: "Credit jewelry set",
+      totalAmountNgn: 50000,
+      paidAmountNgn: 0,
+      remainingNgn: 50000,
+      dueDateKey: "2027-02-01",
+      status: "OPEN",
+      actorUid: ADMIN_UID,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    admin.collection("shop_debts").doc("dbt_1").update({
+      paidAmountNgn: 20000,
+      remainingNgn: 30000,
+      status: "PARTIAL",
+      updatedAt: pastDate(5000),
+    })
+  );
+
+  // Seller self-approval blocked; Admin approves
+  await assertFails(
+    agentA.collection("shop_sellers").doc(AGENT_A_UID).set({
+      ownerUid: AGENT_A_UID,
+      businessName: "Alpha Luxury",
+      ownerName: "Agent Alpha",
+      phone: "08031234567",
+      categoryFocus: "Perfumes",
+      status: "APPROVED",
+      commissionPercent: 10,
+      totalSalesNgn: 0,
+      pendingPayoutNgn: 0,
+      paidOutNgn: 0,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    agentA.collection("shop_sellers").doc(AGENT_A_UID).set({
+      ownerUid: AGENT_A_UID,
+      businessName: "Alpha Luxury",
+      ownerName: "Agent Alpha",
+      phone: "08031234567",
+      categoryFocus: "Perfumes",
+      status: "PENDING",
+      commissionPercent: 10,
+      totalSalesNgn: 0,
+      pendingPayoutNgn: 0,
+      paidOutNgn: 0,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    admin.collection("shop_sellers").doc(AGENT_A_UID).update({
+      status: "APPROVED",
+      commissionPercent: 8,
+      updatedAt: pastDate(4000),
+    })
+  );
+
+  // Admin creates China Import shipment
+  await assertSucceeds(
+    admin.collection("shop_imports").doc("imp_1").set({
+      reference: "CN-000001",
+      supplierName: "Guangzhou Gold Co",
+      productName: "18K Earring Assortment",
+      quantity: 200,
+      shippingMode: "AIR",
+      rmbCostTotal: 4000,
+      ngnPerRmb: 220,
+      productCostNgn: 880000,
+      freightCostNgn: 180000,
+      customsCostNgn: 90000,
+      localTransportNgn: 30000,
+      otherCostNgn: 0,
+      totalLandedCostNgn: 1180000,
+      unitLandedCostNgn: 5900,
+      targetSellingUnitNgn: 12000,
+      expectedTotalProfitNgn: 1220000,
+      status: "ORDERED",
+      actorUid: ADMIN_UID,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+});
+
+
 

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.ConfirmationNumber
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.PendingActions
+import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -96,6 +97,7 @@ fun AgentDashboardScreen(
     deliveredVouchers: List<DeliveredVoucherItem>,
     onDismissDeliveredVouchers: () -> Unit,
     onOpenWallet: () -> Unit,
+    onOpenCommerce: () -> Unit = {},
     onInstantPurchaseVoucher: (VoucherPlan, Int) -> Unit,
     onSubmitRequest: (VoucherPlan, Long, String) -> Unit
 ) {
@@ -156,6 +158,38 @@ fun AgentDashboardScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        item {
+            VaultCard(
+                highlightGold = true,
+                onClick = onOpenCommerce,
+                modifier = Modifier.testTag("agent_open_commerce")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            Icons.Outlined.Storefront,
+                            contentDescription = "SmartX Market",
+                            tint = ChampagneGold,
+                            modifier = Modifier.size(26.dp)
+                        )
+                        Column {
+                            Text("SmartX Market • Kasuwa", style = MaterialTheme.typography.titleMedium, color = ChampagneGold)
+                            Text("Jewelry, cosmetics, perfumes & multi-vendor shop", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        }
+                    }
+                    StatusPill("SHOP", VoidNavy, RoyalGold)
                 }
             }
         }

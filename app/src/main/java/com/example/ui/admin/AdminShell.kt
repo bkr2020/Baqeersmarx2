@@ -52,11 +52,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.R
 import com.example.data.DataOrderStatus
 import com.example.data.RequestStatus
 import com.example.data.SecurityLockStore
 import com.example.data.UserProfile
+import com.example.data.commerce.CommerceRepository
 import com.example.ui.auth.NotificationsSheet
+import com.example.ui.commerce.CommerceShell
 import com.example.ui.components.FeedbackBanner
 import com.example.ui.components.SmartXHeaderBar
 import com.example.ui.data.DataStoreScreen
@@ -68,6 +74,8 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VoidNavy
 import com.example.viewmodel.AdminViewModel
+import com.example.viewmodel.CommerceViewModel
+import com.google.firebase.firestore.FirebaseFirestore
 
 private enum class AdminTab(
     val label: String,
@@ -93,6 +101,7 @@ fun AdminShell(
     var currentTab by remember { mutableStateOf(AdminTab.DASHBOARD) }
     var showNotifications by remember { mutableStateOf(false) }
     var showDataStore by remember { mutableStateOf(false) }
+    var showCommerce by remember { mutableStateOf(false) }
 
     val plans by viewModel.plans.collectAsStateWithLifecycle()
     val users by viewModel.users.collectAsStateWithLifecycle()
@@ -112,6 +121,25 @@ fun AdminShell(
     val pendingReqCount = requests.count { it.parsedStatus == RequestStatus.PENDING }
     val pendingDataCount = dataOrders.count { it.parsedStatus == DataOrderStatus.PENDING }
     val unreadNotifCount = notifications.count { !it.read }
+
+    if (showCommerce) {
+        val commerceVm: CommerceViewModel = viewModel(
+            key = "commerce_admin_${adminProfile.userId}",
+            factory = viewModelFactory {
+                initializer {
+                    val dbId = context.applicationContext.getString(R.string.firestore_database_id)
+                    val db = FirebaseFirestore.getInstance(dbId)
+                    CommerceViewModel(CommerceRepository(db), adminProfile)
+                }
+            }
+        )
+        CommerceShell(
+            viewModel = commerceVm,
+            walletBalanceNgn = ownWallet?.balanceNgn ?: 0L,
+            onExitMarket = { showCommerce = false }
+        )
+        return
+    }
 
     if (showDataStore) {
         BackHandler { showDataStore = false }
@@ -265,6 +293,7 @@ fun AdminShell(
                                 onNavigateToRequests = { currentTab = AdminTab.REQUESTS },
                                 onNavigateToReports = { currentTab = AdminTab.REPORTS },
                                 onOpenDataStore = { showDataStore = true },
+                                onOpenCommerce = { showCommerce = true },
                                 onSavePlan = viewModel::updatePlanPricing
                             )
                             AdminTab.STOCK -> AdminStockScreen(

@@ -44,12 +44,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.R
 import com.example.data.SecurityLockStore
 import com.example.data.UserProfile
+import com.example.data.commerce.CommerceRepository
 import com.example.ui.auth.NotificationsSheet
+import com.example.ui.commerce.CommerceShell
 import com.example.ui.components.FeedbackBanner
 import com.example.ui.components.SmartXHeaderBar
 import com.example.ui.data.DataStoreScreen
@@ -60,6 +67,8 @@ import com.example.ui.theme.SurfaceNavy
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VoidNavy
 import com.example.viewmodel.AgentViewModel
+import com.example.viewmodel.CommerceViewModel
+import com.google.firebase.firestore.FirebaseFirestore
 
 private enum class AgentTab(
     val label: String,
@@ -81,8 +90,10 @@ fun AgentShell(
     lockStore: SecurityLockStore,
     onSignOut: () -> Unit
 ) {
+    val context = LocalContext.current
     var currentTab by remember { mutableStateOf(AgentTab.DASHBOARD) }
     var showNotifications by remember { mutableStateOf(false) }
+    var showCommerce by remember { mutableStateOf(false) }
 
     val plans by viewModel.plans.collectAsStateWithLifecycle()
     val myVouchers by viewModel.myVouchers.collectAsStateWithLifecycle()
@@ -96,6 +107,25 @@ fun AgentShell(
     val actionState by viewModel.actionState.collectAsStateWithLifecycle()
 
     val unreadNotif = notifications.count { !it.read }
+
+    if (showCommerce) {
+        val commerceVm: CommerceViewModel = viewModel(
+            key = "commerce_agent_${agentProfile.userId}",
+            factory = viewModelFactory {
+                initializer {
+                    val dbId = context.applicationContext.getString(R.string.firestore_database_id)
+                    val db = FirebaseFirestore.getInstance(dbId)
+                    CommerceViewModel(CommerceRepository(db), agentProfile)
+                }
+            }
+        )
+        CommerceShell(
+            viewModel = commerceVm,
+            walletBalanceNgn = myWallet?.balanceNgn ?: 0L,
+            onExitMarket = { showCommerce = false }
+        )
+        return
+    }
 
     if (currentTab != AgentTab.DASHBOARD) {
         BackHandler { currentTab = AgentTab.DASHBOARD }
@@ -212,6 +242,7 @@ fun AgentShell(
                                 deliveredVouchers = deliveredVouchers,
                                 onDismissDeliveredVouchers = viewModel::clearDeliveredVouchers,
                                 onOpenWallet = { currentTab = AgentTab.DATA },
+                                onOpenCommerce = { showCommerce = true },
                                 onInstantPurchaseVoucher = viewModel::purchaseVoucherInstant,
                                 onSubmitRequest = viewModel::submitRequest
                             )

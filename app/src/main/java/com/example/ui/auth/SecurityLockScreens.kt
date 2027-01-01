@@ -79,7 +79,7 @@ private fun securityFieldColors() = OutlinedTextFieldDefaults.colors(
 )
 
 /**
- * Mandatory 2-step onboarding after Google Sign-In:
+ * Mandatory 2-step onboarding after signing in:
  * Step 1: Create App Password (6+ characters)
  * Step 2: Create 4-digit Transaction PIN (for Data, Airtime & instant Voucher purchases)
  */
@@ -270,7 +270,7 @@ fun SecuritySetupScreen(
                 }
 
                 TextButton(onClick = onSignOut) {
-                    Text("Use another Google account", color = TextSecondary)
+                    Text("Use another account", color = TextSecondary)
                 }
             }
         }
@@ -375,7 +375,7 @@ fun AppPasswordUnlockScreen(
                     lockStore.clearForUser(uid)
                     onForgotPasswordReset()
                 }) {
-                    Text("Forgot password? Re-verify with Google", color = ChampagneGold)
+                    Text("Forgot password? Reset & Sign in again", color = ChampagneGold)
                 }
             }
         }

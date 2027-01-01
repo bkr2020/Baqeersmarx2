@@ -1,0 +1,374 @@
+package com.example.ui.commerce
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.PointOfSale
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.PointOfSale
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.ShoppingCart
+import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.commerce.CommerceSubScreen
+import com.example.data.commerce.CommerceTab
+import com.example.data.commerce.SellerStatus
+import com.example.data.commerce.ShopStrings
+import com.example.data.commerce.TicketStatus
+import com.example.data.commerce.formatNgn
+import com.example.ui.components.FeedbackBanner
+import com.example.ui.theme.ChampagneGold
+import com.example.ui.theme.GoldContainer
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.OnGold
+import com.example.ui.theme.RoyalGold
+import com.example.ui.theme.SuccessEmerald
+import com.example.ui.theme.SurfaceNavy
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.VoidNavy
+import com.example.viewmodel.CommerceViewModel
+
+@Composable
+fun CommerceShell(
+    viewModel: CommerceViewModel,
+    walletBalanceNgn: Long,
+    onExitMarket: () -> Unit
+) {
+    val isAdmin = viewModel.isAdmin
+    var currentTab by remember { mutableStateOf(CommerceTab.SHOP) }
+    var subScreen by remember { mutableStateOf(CommerceSubScreen.NONE) }
+    var showCartDialog by remember { mutableStateOf(false) }
+
+    val products by viewModel.products.collectAsStateWithLifecycle()
+    val orders by viewModel.orders.collectAsStateWithLifecycle()
+    val sellers by viewModel.sellers.collectAsStateWithLifecycle()
+    val tickets by viewModel.tickets.collectAsStateWithLifecycle()
+    val branches by viewModel.branches.collectAsStateWithLifecycle()
+    val transfers by viewModel.transfers.collectAsStateWithLifecycle()
+    val deliveries by viewModel.deliveries.collectAsStateWithLifecycle()
+    val imports by viewModel.imports.collectAsStateWithLifecycle()
+    val promotions by viewModel.promotions.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val customers by viewModel.customers.collectAsStateWithLifecycle()
+    val journal by viewModel.journal.collectAsStateWithLifecycle()
+    val expenses by viewModel.expenses.collectAsStateWithLifecycle()
+    val debts by viewModel.debts.collectAsStateWithLifecycle()
+    val debtPayments by viewModel.debtPayments.collectAsStateWithLifecycle()
+    val cart by viewModel.cart.collectAsStateWithLifecycle()
+    val posCart by viewModel.posCart.collectAsStateWithLifecycle()
+    val wishlistIds by viewModel.wishlistIds.collectAsStateWithLifecycle()
+    val language by viewModel.language.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val feedback by viewModel.feedback.collectAsStateWithLifecycle()
+    val lastReceipt by viewModel.lastReceiptOrder.collectAsStateWithLifecycle()
+
+    val visibleTabs = remember(isAdmin) {
+        if (isAdmin) listOf(CommerceTab.SHOP, CommerceTab.POS, CommerceTab.INVENTORY, CommerceTab.ORDERS, CommerceTab.HUB)
+        else listOf(CommerceTab.SHOP, CommerceTab.ORDERS, CommerceTab.HUB)
+    }
+
+    val cartQty = cart.sumOf { it.quantity }
+
+    BackHandler {
+        when {
+            subScreen != CommerceSubScreen.NONE -> subScreen = CommerceSubScreen.NONE
+            currentTab != CommerceTab.SHOP -> currentTab = CommerceTab.SHOP
+            else -> onExitMarket()
+        }
+    }
+
+    val navColors = NavigationBarItemDefaults.colors(
+        selectedIconColor = ChampagneGold,
+        selectedTextColor = ChampagneGold,
+        indicatorColor = GoldContainer,
+        unselectedIconColor = TextSecondary,
+        unselectedTextColor = TextSecondary
+    )
+    val railColors = NavigationRailItemDefaults.colors(
+        selectedIconColor = ChampagneGold,
+        selectedTextColor = ChampagneGold,
+        indicatorColor = GoldContainer,
+        unselectedIconColor = TextSecondary,
+        unselectedTextColor = TextSecondary
+    )
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(VoidNavy)) {
+        val useRail = maxWidth >= 600.dp
+
+        Scaffold(
+            containerColor = VoidNavy,
+            contentWindowInsets = WindowInsets.safeDrawing,
+            bottomBar = {
+                if (!useRail) {
+                    NavigationBar(containerColor = SurfaceNavy) {
+                        visibleTabs.forEach { tab ->
+                            val (label, selIcon, unselIcon) = tabMeta(tab, language)
+                            NavigationBarItem(
+                                selected = currentTab == tab && subScreen == CommerceSubScreen.NONE,
+                                onClick = { subScreen = CommerceSubScreen.NONE; currentTab = tab },
+                                icon = { Icon(if (currentTab == tab && subScreen == CommerceSubScreen.NONE) selIcon else unselIcon, contentDescription = label) },
+                                label = { Text(label, maxLines = 1) },
+                                colors = navColors,
+                                modifier = Modifier.testTag(tab.tag)
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                if (useRail) {
+                    NavigationRail(containerColor = SurfaceNavy, modifier = Modifier.fillMaxHeight()) {
+                        visibleTabs.forEach { tab ->
+                            val (label, selIcon, unselIcon) = tabMeta(tab, language)
+                            NavigationRailItem(
+                                selected = currentTab == tab && subScreen == CommerceSubScreen.NONE,
+                                onClick = { subScreen = CommerceSubScreen.NONE; currentTab = tab },
+                                icon = { Icon(if (currentTab == tab && subScreen == CommerceSubScreen.NONE) selIcon else unselIcon, contentDescription = label) },
+                                label = { Text(label) },
+                                colors = railColors,
+                                modifier = Modifier.testTag(tab.tag)
+                            )
+                        }
+                    }
+                }
+
+                Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    // Market Header Bar
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            IconButton(
+                                onClick = {
+                                    if (subScreen != CommerceSubScreen.NONE) subScreen = CommerceSubScreen.NONE
+                                    else onExitMarket()
+                                },
+                                modifier = Modifier.testTag("commerce_back_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = ChampagneGold)
+                            }
+                            Column {
+                                Text(
+                                    text = if (subScreen == CommerceSubScreen.NONE) "SmartX Market" else subScreen.name.replace("_", " "),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (subScreen == CommerceSubScreen.NONE) "Baqeer SmartX Limited • ${language.code}" else "Tap back to return to Hub",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ChampagneGold
+                                )
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = viewModel::toggleLanguage, modifier = Modifier.testTag("commerce_lang_toggle")) {
+                                Icon(Icons.Outlined.Translate, contentDescription = "Switch English/Hausa", tint = TextSecondary)
+                            }
+                            IconButton(onClick = { showCartDialog = true }, modifier = Modifier.testTag("commerce_cart_button")) {
+                                BadgedBox(badge = {
+                                    if (cartQty > 0) {
+                                        Badge(containerColor = RoyalGold, contentColor = OnGold) {
+                                            Text(cartQty.coerceAtMost(99).toString())
+                                        }
+                                    }
+                                }) {
+                                    Icon(Icons.Outlined.ShoppingCart, contentDescription = "Shopping cart", tint = ChampagneGold)
+                                }
+                            }
+                        }
+                    }
+
+                    feedback?.let { fb ->
+                        FeedbackBanner(text = fb.text, isError = fb.isError, onDismiss = viewModel::clearFeedback)
+                    }
+
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        if (subScreen != CommerceSubScreen.NONE) {
+                            when (subScreen) {
+                                CommerceSubScreen.OWNER_CONTROL -> OwnerControlCenterScreen(products, orders, expenses, debts, sellers, imports)
+                                CommerceSubScreen.FINANCE -> CommerceFinanceScreen(orders, expenses, journal, viewModel::recordExpense)
+                                CommerceSubScreen.DEBTS -> CommerceDebtsScreen(debts, debtPayments, viewModel::createDebt, viewModel::recordDebtPayment)
+                                CommerceSubScreen.CHINA_IMPORTS -> ChinaImportsScreen(imports, viewModel::saveChinaImport, viewModel::updateImportStatus)
+                                CommerceSubScreen.SELLERS -> SellersMarketplaceScreen(isAdmin, viewModel.profile, sellers, viewModel::applyAsSeller, viewModel::updateSellerStatus)
+                                CommerceSubScreen.BRANCHES -> BranchesAndDeliveriesScreen(false, branches, transfers, deliveries, isAdmin, viewModel::saveBranch, viewModel::updateDelivery)
+                                CommerceSubScreen.DELIVERIES -> BranchesAndDeliveriesScreen(true, branches, transfers, deliveries, isAdmin, viewModel::saveBranch, viewModel::updateDelivery)
+                                CommerceSubScreen.HIKIMA_AI -> HikimaAiScreen(
+                                    isAdmin = isAdmin,
+                                    language = language,
+                                    products = products,
+                                    orders = orders,
+                                    expenses = expenses,
+                                    debts = debts,
+                                    sellers = sellers,
+                                    imports = imports
+                                )
+                                else -> CrmSupportPromosSettingsView(
+                                    subScreen = subScreen,
+                                    isAdmin = isAdmin,
+                                    customers = customers,
+                                    tickets = tickets,
+                                    promotions = promotions,
+                                    products = products,
+                                    wishlistIds = wishlistIds,
+                                    settings = settings,
+                                    language = language,
+                                    onToggleLanguage = viewModel::toggleLanguage,
+                                    onCreateTicket = viewModel::createTicket,
+                                    onReplyTicket = viewModel::replyTicket,
+                                    onSavePromo = viewModel::savePromotion,
+                                    onTogglePromo = viewModel::togglePromotion,
+                                    onSaveSettings = viewModel::saveSettings,
+                                    onAddToCart = { viewModel.addToCart(it, false) }
+                                )
+                            }
+                        } else {
+                            when (currentTab) {
+                                CommerceTab.SHOP -> CommerceStorefrontScreen(
+                                    profile = viewModel.profile,
+                                    products = products,
+                                    cart = cart,
+                                    wishlistIds = wishlistIds,
+                                    promotions = promotions,
+                                    settings = settings,
+                                    language = language,
+                                    walletBalanceNgn = walletBalanceNgn,
+                                    showCartDialog = showCartDialog,
+                                    onDismissCartDialog = { showCartDialog = false },
+                                    onAddToCart = { viewModel.addToCart(it, false) },
+                                    onUpdateCartQty = { id, d -> viewModel.updateCartQty(id, d, false) },
+                                    onToggleWishlist = viewModel::toggleWishlist,
+                                    onCheckout = { viewModel.checkout(it, false) },
+                                    onFindCoupon = viewModel::findActiveCoupon
+                                )
+                                CommerceTab.POS -> CommercePosScreen(
+                                    profile = viewModel.profile,
+                                    products = products,
+                                    posCart = posCart,
+                                    orders = orders,
+                                    onAddToPos = { viewModel.addToCart(it, true) },
+                                    onUpdateQty = { id, d -> viewModel.updateCartQty(id, d, true) },
+                                    onClearPos = { viewModel.clearCart(true) },
+                                    onCompleteSale = { viewModel.checkout(it, true) }
+                                )
+                                CommerceTab.INVENTORY -> CommerceInventoryScreen(
+                                    products = products,
+                                    branches = branches,
+                                    onSaveProduct = viewModel::saveProduct,
+                                    onDeleteProduct = viewModel::deleteProduct
+                                )
+                                CommerceTab.ORDERS -> CommerceOrdersScreen(
+                                    orders = orders,
+                                    isAdmin = isAdmin,
+                                    onUpdateStatus = viewModel::updateOrderStatus
+                                )
+                                CommerceTab.HUB -> CommerceHubMenuScreen(
+                                    isAdmin = isAdmin,
+                                    ordersCount = orders.size,
+                                    lowStockCount = products.count { it.isLowStock || it.isOutOfStock },
+                                    openTicketsCount = tickets.count { it.parsedStatus == TicketStatus.OPEN },
+                                    pendingSellersCount = sellers.count { it.parsedStatus == SellerStatus.PENDING },
+                                    onOpenSubScreen = { subScreen = it }
+                                )
+                            }
+                        }
+
+                        if (isBusy) {
+                            Box(
+                                modifier = Modifier.fillMaxSize().background(VoidNavy.copy(alpha = 0.65f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(color = RoyalGold, modifier = Modifier.size(40.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Instant Receipt Modal after Checkout / POS Sale
+    lastReceipt?.let { order ->
+        AlertDialog(
+            onDismissRequest = viewModel::clearReceipt,
+            containerColor = SurfaceNavy,
+            title = { Text("Receipt • ${order.orderNumber}", color = SuccessEmerald, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(settings.businessName, style = MaterialTheme.typography.labelMedium, color = ChampagneGold)
+                    Text("Customer: ${order.buyerName}", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                    Text("Items: ${order.itemsSummary}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    Text("Method: ${order.parsedPayment.label} • Status: ${order.parsedStatus.label}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    SummaryLine("Subtotal", formatNgn(order.subtotalNgn))
+                    if (order.discountNgn > 0L) SummaryLine("Discount", "-${formatNgn(order.discountNgn)}", SuccessEmerald)
+                    if (order.deliveryFeeNgn > 0L) SummaryLine("Delivery", formatNgn(order.deliveryFeeNgn))
+                    SummaryLine("TOTAL PAID", formatNgn(order.totalNgn), ChampagneGold, bold = true)
+                    Text(settings.receiptFooter, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                }
+            },
+            confirmButton = {
+                Button(onClick = viewModel::clearReceipt, colors = ButtonDefaults.buttonColors(containerColor = RoyalGold, contentColor = OnGold)) {
+                    Text("Done", fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+}
+
+private fun tabMeta(tab: CommerceTab, language: com.example.data.commerce.ShopLanguage) = when (tab) {
+    CommerceTab.SHOP -> Triple(ShopStrings.tabShop(language), Icons.Filled.Storefront, Icons.Outlined.Storefront)
+    CommerceTab.POS -> Triple(ShopStrings.tabPos(language), Icons.Filled.PointOfSale, Icons.Outlined.PointOfSale)
+    CommerceTab.INVENTORY -> Triple(ShopStrings.tabStock(language), Icons.Filled.Inventory2, Icons.Outlined.Inventory2)
+    CommerceTab.ORDERS -> Triple(ShopStrings.tabOrders(language), Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong)
+    CommerceTab.HUB -> Triple(ShopStrings.tabHub(language), Icons.Filled.GridView, Icons.Outlined.GridView)
+}
