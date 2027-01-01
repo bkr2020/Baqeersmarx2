@@ -100,6 +100,10 @@ fun CommerceShell(
     val products by viewModel.products.collectAsStateWithLifecycle()
     val orders by viewModel.orders.collectAsStateWithLifecycle()
     val sellers by viewModel.sellers.collectAsStateWithLifecycle()
+    val approvedSellers by viewModel.approvedSellers.collectAsStateWithLifecycle()
+    val mySeller by viewModel.mySeller.collectAsStateWithLifecycle()
+    val isApprovedSeller by viewModel.isApprovedSeller.collectAsStateWithLifecycle()
+    val sellerOrders by viewModel.sellerOrders.collectAsStateWithLifecycle()
     val tickets by viewModel.tickets.collectAsStateWithLifecycle()
     val branches by viewModel.branches.collectAsStateWithLifecycle()
     val transfers by viewModel.transfers.collectAsStateWithLifecycle()
@@ -122,9 +126,12 @@ fun CommerceShell(
     val activeChatThread by viewModel.activeChatThread.collectAsStateWithLifecycle()
     val lastReceipt by viewModel.lastReceiptOrder.collectAsStateWithLifecycle()
 
-    val visibleTabs = remember(isAdmin) {
-        if (isAdmin) listOf(CommerceTab.SHOP, CommerceTab.POS, CommerceTab.INVENTORY, CommerceTab.ORDERS, CommerceTab.HUB)
-        else listOf(CommerceTab.SHOP, CommerceTab.ORDERS, CommerceTab.HUB)
+    val visibleTabs = remember(isAdmin, isApprovedSeller) {
+        when {
+            isAdmin -> listOf(CommerceTab.SHOP, CommerceTab.POS, CommerceTab.INVENTORY, CommerceTab.ORDERS, CommerceTab.HUB)
+            isApprovedSeller -> listOf(CommerceTab.SHOP, CommerceTab.INVENTORY, CommerceTab.ORDERS, CommerceTab.HUB)
+            else -> listOf(CommerceTab.SHOP, CommerceTab.ORDERS, CommerceTab.HUB)
+        }
     }
 
     val cartQty = cart.sumOf { it.quantity }
@@ -163,7 +170,7 @@ fun CommerceShell(
                 if (!useRail) {
                     NavigationBar(containerColor = SurfaceNavy) {
                         visibleTabs.forEach { tab ->
-                            val (label, selIcon, unselIcon) = tabMeta(tab, language)
+                            val (label, selIcon, unselIcon) = tabMeta(tab, language, isAdmin)
                             NavigationBarItem(
                                 selected = currentTab == tab && subScreen == CommerceSubScreen.NONE,
                                 onClick = { subScreen = CommerceSubScreen.NONE; currentTab = tab },
@@ -181,7 +188,7 @@ fun CommerceShell(
                 if (useRail) {
                     NavigationRail(containerColor = SurfaceNavy, modifier = Modifier.fillMaxHeight()) {
                         visibleTabs.forEach { tab ->
-                            val (label, selIcon, unselIcon) = tabMeta(tab, language)
+                            val (label, selIcon, unselIcon) = tabMeta(tab, language, isAdmin)
                             NavigationRailItem(
                                 selected = currentTab == tab && subScreen == CommerceSubScreen.NONE,
                                 onClick = { subScreen = CommerceSubScreen.NONE; currentTab = tab },
@@ -260,7 +267,20 @@ fun CommerceShell(
                                 CommerceSubScreen.FINANCE -> CommerceFinanceScreen(orders, expenses, journal, viewModel::recordExpense)
                                 CommerceSubScreen.DEBTS -> CommerceDebtsScreen(debts, debtPayments, viewModel::createDebt, viewModel::recordDebtPayment)
                                 CommerceSubScreen.CHINA_IMPORTS -> ChinaImportsScreen(imports, viewModel::saveChinaImport, viewModel::updateImportStatus)
-                                CommerceSubScreen.SELLERS -> SellersMarketplaceScreen(isAdmin, viewModel.profile, sellers, viewModel::applyAsSeller, viewModel::updateSellerStatus)
+                                CommerceSubScreen.SELLERS -> SellersMarketplaceScreen(
+                                    isAdmin = isAdmin,
+                                    profile = viewModel.profile,
+                                    sellers = sellers,
+                                    mySeller = mySeller,
+                                    myProductCount = products.count { it.sellerUid == viewModel.profile.userId },
+                                    onApply = viewModel::applyAsSeller,
+                                    onUpdateProfile = viewModel::updateSellerProfile,
+                                    onUpdateStatus = viewModel::updateSellerStatus,
+                                    onOpenMyProducts = {
+                                        subScreen = CommerceSubScreen.NONE
+                                        currentTab = CommerceTab.INVENTORY
+                                    }
+                                )
                                 CommerceSubScreen.BRANCHES -> BranchesAndDeliveriesScreen(false, branches, transfers, deliveries, isAdmin, viewModel::saveBranch, viewModel::updateDelivery)
                                 CommerceSubScreen.DELIVERIES -> BranchesAndDeliveriesScreen(true, branches, transfers, deliveries, isAdmin, viewModel::saveBranch, viewModel::updateDelivery)
                                 CommerceSubScreen.CHAT -> CommerceChatScreen(
@@ -320,7 +340,9 @@ fun CommerceShell(
                                     onToggleWishlist = viewModel::toggleWishlist,
                                     onCheckout = { viewModel.checkout(it, false) },
                                     onFindCoupon = viewModel::findActiveCoupon,
+                                    approvedSellers = approvedSellers,
                                     onOpenVoucherData = onOpenVoucherData,
+                                    onOpenSellerCenter = { subScreen = CommerceSubScreen.SELLERS },
                                     onChatSeller = { prod ->
                                         viewModel.openChatForProduct(prod) {
                                             subScreen = CommerceSubScreen.CHAT
@@ -340,12 +362,18 @@ fun CommerceShell(
                                 CommerceTab.INVENTORY -> CommerceInventoryScreen(
                                     products = products,
                                     branches = branches,
+                                    isAdmin = isAdmin,
+                                    currentSellerUid = if (isAdmin) "BAQEER" else viewModel.profile.userId,
+                                    shopTitle = if (isAdmin) "Baqeer SmartX" else (mySeller?.businessName?.ifBlank { "My Shop" } ?: "My Shop"),
                                     onSaveProduct = viewModel::saveProduct,
                                     onDeleteProduct = viewModel::deleteProduct
                                 )
                                 CommerceTab.ORDERS -> CommerceOrdersScreen(
                                     orders = orders,
                                     isAdmin = isAdmin,
+                                    isApprovedSeller = isApprovedSeller,
+                                    sellerOrders = sellerOrders,
+                                    currentUserId = viewModel.profile.userId,
                                     onUpdateStatus = viewModel::updateOrderStatus
                                 )
                                 CommerceTab.HUB -> CommerceHubMenuScreen(
@@ -447,10 +475,14 @@ fun CommerceShell(
     }
 }
 
-private fun tabMeta(tab: CommerceTab, language: com.example.data.commerce.ShopLanguage) = when (tab) {
+private fun tabMeta(tab: CommerceTab, language: com.example.data.commerce.ShopLanguage, isAdmin: Boolean = true) = when (tab) {
     CommerceTab.SHOP -> Triple(ShopStrings.tabShop(language), Icons.Filled.Storefront, Icons.Outlined.Storefront)
     CommerceTab.POS -> Triple(ShopStrings.tabPos(language), Icons.Filled.PointOfSale, Icons.Outlined.PointOfSale)
-    CommerceTab.INVENTORY -> Triple(ShopStrings.tabStock(language), Icons.Filled.Inventory2, Icons.Outlined.Inventory2)
+    CommerceTab.INVENTORY -> Triple(
+        if (isAdmin) ShopStrings.tabStock(language) else ShopStrings.tabMyShop(language),
+        Icons.Filled.Inventory2,
+        Icons.Outlined.Inventory2
+    )
     CommerceTab.ORDERS -> Triple(ShopStrings.tabOrders(language), Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong)
     CommerceTab.HUB -> Triple(ShopStrings.tabHub(language), Icons.Filled.GridView, Icons.Outlined.GridView)
 }

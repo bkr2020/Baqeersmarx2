@@ -161,7 +161,7 @@ service cloud.firestore {
       return data.recipientUid is string && data.recipientUid.size() >= 1 && data.recipientUid.size() <= 128 &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
              data.message is string && data.message.size() >= 1 && data.message.size() <= 300 &&
-             data.type in ['REQUEST_SUBMITTED', 'REQUEST_APPROVED', 'REQUEST_REJECTED', 'LOW_STOCK', 'ACCOUNT_STATUS', 'DATA_ORDER_SUBMITTED', 'DATA_ORDER_UPDATED', 'WALLET_FUNDED', 'VIRTUAL_ACCOUNT_ASSIGNED', 'AIRTIME_ORDER_SUBMITTED', 'SHOP_ORDER_SUBMITTED', 'SHOP_ORDER_UPDATED'] &&
+             data.type in ['REQUEST_SUBMITTED', 'REQUEST_APPROVED', 'REQUEST_REJECTED', 'LOW_STOCK', 'ACCOUNT_STATUS', 'DATA_ORDER_SUBMITTED', 'DATA_ORDER_UPDATED', 'WALLET_FUNDED', 'VIRTUAL_ACCOUNT_ASSIGNED', 'AIRTIME_ORDER_SUBMITTED', 'SHOP_ORDER_SUBMITTED', 'SHOP_ORDER_UPDATED', 'SELLER_STATUS_UPDATE'] &&
              data.read is bool &&
              (!('referenceId' in data) || (data.referenceId is string && data.referenceId.size() <= 128)) &&
              isValidTimestamp(data.createdAt);
@@ -444,7 +444,10 @@ service cloud.firestore {
                        isValidNotification(incoming()) &&
                        incoming().read == false && (
                          isAdmin() ||
-                         (isActiveAgent() && incoming().type in ['REQUEST_SUBMITTED', 'DATA_ORDER_SUBMITTED', 'AIRTIME_ORDER_SUBMITTED', 'VIRTUAL_ACCOUNT_ASSIGNED', 'SHOP_ORDER_SUBMITTED'] && incoming().recipientUid == 'ADMIN_TEAM')
+                         (isActiveAgent() && incoming().type in ['REQUEST_SUBMITTED', 'DATA_ORDER_SUBMITTED', 'AIRTIME_ORDER_SUBMITTED', 'VIRTUAL_ACCOUNT_ASSIGNED', 'SHOP_ORDER_SUBMITTED'] && incoming().recipientUid == 'ADMIN_TEAM') ||
+                         (hasActiveUserDoc() && incoming().type == 'SHOP_ORDER_SUBMITTED' &&
+                          exists(/databases/$(database)/documents/shop_sellers/$(incoming().recipientUid)) &&
+                          get(/databases/$(database)/documents/shop_sellers/$(incoming().recipientUid)).data.status == 'APPROVED')
                        );
 
       allow update: if isSignedIn() &&
@@ -628,6 +631,7 @@ service cloud.firestore {
              data.status in ['PENDING', 'PAID', 'PROCESSING', 'DISPATCHED', 'DELIVERED', 'CANCELLED', 'REFUNDED'] &&
              (!('timelineNote' in data) || (data.timelineNote is string && data.timelineNote.size() <= 300)) &&
              data.sellerCommissionNgn is int && data.sellerCommissionNgn >= 0 &&
+             (!('sellerUids' in data) || (data.sellerUids is list && data.sellerUids.size() <= 20)) &&
              data.handledByUid is string && data.handledByUid.size() <= 128 &&
              data.handledByName is string && data.handledByName.size() <= 80 &&
              isValidTimestamp(data.createdAt) &&
@@ -656,13 +660,21 @@ service cloud.firestore {
                           incoming().diff(existing()).affectedKeys().hasOnly(['stockQty', 'updatedAt']))
                        );
 
-      allow delete: if isAdmin() && isValidId(productId);
+      allow delete: if isValidId(productId) && (
+        isAdmin() || (isApprovedSeller() && existing().sellerUid == request.auth.uid)
+      );
     }
 
     // --- 14. SHOP ORDERS ---
     match /shop_orders/{orderId} {
-      allow get: if isSignedIn() && isValidId(orderId) && (isAdmin() || existing().buyerUid == request.auth.uid);
-      allow list: if isAdmin() || (isSignedIn() && resource.data.buyerUid == request.auth.uid);
+      allow get: if isSignedIn() && isValidId(orderId) && (
+        isAdmin() ||
+        existing().buyerUid == request.auth.uid ||
+        ('sellerUids' in existing() && request.auth.uid in existing().sellerUids)
+      );
+      allow list: if isAdmin() ||
+                     (isSignedIn() && resource.data.buyerUid == request.auth.uid) ||
+                     (isSignedIn() && 'sellerUids' in resource.data && request.auth.uid in resource.data.sellerUids);
 
       allow create: if hasActiveUserDoc() &&
                        isValidId(orderId) &&
@@ -673,21 +685,33 @@ service cloud.firestore {
                           incoming().status in ['PENDING', 'PAID'])
                        );
 
-      allow update: if isAdmin() &&
-                       isValidId(orderId) &&
+      allow update: if isValidId(orderId) &&
                        isValidShopOrder(incoming()) &&
                        incoming().buyerUid == existing().buyerUid &&
                        incoming().orderNumber == existing().orderNumber &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'timelineNote', 'handledByUid', 'handledByName', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'timelineNote', 'handledByUid', 'handledByName', 'updatedAt']) && (
+                         isAdmin() ||
+                         (isApprovedSeller() &&
+                          'sellerUids' in existing() &&
+                          existing().sellerUids.size() == 1 &&
+                          request.auth.uid in existing().sellerUids)
+                       );
 
       allow delete: if false;
     }
 
     // --- 15. MULTI-VENDOR SELLERS ---
     match /shop_sellers/{sellerId} {
-      allow get: if isSignedIn() && isValidId(sellerId) && (isAdmin() || existing().ownerUid == request.auth.uid || sellerId == request.auth.uid);
-      allow list: if isAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+      allow get: if isSignedIn() && isValidId(sellerId) && (
+        isAdmin() ||
+        existing().ownerUid == request.auth.uid ||
+        sellerId == request.auth.uid ||
+        existing().status == 'APPROVED'
+      );
+      allow list: if isAdmin() ||
+                     (isSignedIn() && resource.data.ownerUid == request.auth.uid) ||
+                     (isSignedIn() && resource.data.status == 'APPROVED');
 
       allow create: if hasActiveUserDoc() &&
                        isValidId(sellerId) &&
@@ -695,6 +719,9 @@ service cloud.firestore {
                        incoming().ownerUid == request.auth.uid &&
                        incoming().businessName is string && incoming().businessName.size() >= 2 && incoming().businessName.size() <= 80 &&
                        incoming().ownerName is string && incoming().ownerName.size() >= 1 && incoming().ownerName.size() <= 80 &&
+                       (!('bankName' in incoming()) || (incoming().bankName is string && incoming().bankName.size() <= 80)) &&
+                       (!('accountName' in incoming()) || (incoming().accountName is string && incoming().accountName.size() <= 100)) &&
+                       (!('accountNumber' in incoming()) || (incoming().accountNumber is string && incoming().accountNumber.size() <= 20)) &&
                        incoming().status == 'PENDING' &&
                        incoming().commissionPercent is int && incoming().commissionPercent >= 0 && incoming().commissionPercent <= 50 &&
                        incoming().totalSalesNgn == 0 &&
@@ -703,16 +730,32 @@ service cloud.firestore {
                        isValidTimestamp(incoming().createdAt) &&
                        isValidTimestamp(incoming().updatedAt);
 
-      allow update: if isAdmin() &&
-                       isValidId(sellerId) &&
+      allow update: if isValidId(sellerId) &&
                        incoming().ownerUid == existing().ownerUid &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().status in ['PENDING', 'APPROVED', 'SUSPENDED'] &&
-                       incoming().commissionPercent is int && incoming().commissionPercent >= 0 && incoming().commissionPercent <= 50 &&
-                       incoming().totalSalesNgn is int && incoming().totalSalesNgn >= 0 &&
-                       incoming().pendingPayoutNgn is int && incoming().pendingPayoutNgn >= 0 &&
-                       incoming().paidOutNgn is int && incoming().paidOutNgn >= 0 &&
-                       isValidTimestamp(incoming().updatedAt);
+                       isValidTimestamp(incoming().updatedAt) && (
+                         (isAdmin() &&
+                          incoming().status in ['PENDING', 'APPROVED', 'SUSPENDED'] &&
+                          incoming().commissionPercent is int && incoming().commissionPercent >= 0 && incoming().commissionPercent <= 50 &&
+                          incoming().totalSalesNgn is int && incoming().totalSalesNgn >= 0 &&
+                          incoming().pendingPayoutNgn is int && incoming().pendingPayoutNgn >= 0 &&
+                          incoming().paidOutNgn is int && incoming().paidOutNgn >= 0) ||
+                         // Seller may edit only their own public shop profile & bank transfer account details
+                         (hasActiveUserDoc() &&
+                          existing().ownerUid == request.auth.uid &&
+                          incoming().status == existing().status &&
+                          incoming().commissionPercent == existing().commissionPercent &&
+                          incoming().totalSalesNgn == existing().totalSalesNgn &&
+                          incoming().pendingPayoutNgn == existing().pendingPayoutNgn &&
+                          incoming().paidOutNgn == existing().paidOutNgn &&
+                          incoming().businessName is string && incoming().businessName.size() >= 2 && incoming().businessName.size() <= 80 &&
+                          (!('phone' in incoming()) || (incoming().phone is string && incoming().phone.size() <= 30)) &&
+                          (!('categoryFocus' in incoming()) || (incoming().categoryFocus is string && incoming().categoryFocus.size() <= 60)) &&
+                          (!('bankName' in incoming()) || (incoming().bankName is string && incoming().bankName.size() <= 80)) &&
+                          (!('accountName' in incoming()) || (incoming().accountName is string && incoming().accountName.size() <= 100)) &&
+                          (!('accountNumber' in incoming()) || (incoming().accountNumber is string && incoming().accountNumber.size() <= 20)) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['businessName', 'phone', 'categoryFocus', 'bankName', 'accountName', 'accountNumber', 'updatedAt']))
+                       );
 
       allow delete: if isSuperAdmin() && isValidId(sellerId);
     }

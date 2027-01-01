@@ -98,6 +98,7 @@ import com.example.data.commerce.ShopOrderChannel
 import com.example.data.commerce.ShopPaymentMethod
 import com.example.data.commerce.ShopProduct
 import com.example.data.commerce.ShopPromotion
+import com.example.data.commerce.ShopSeller
 import com.example.data.commerce.ShopSettings
 import com.example.data.commerce.ShopStrings
 import com.example.data.commerce.formatNgn
@@ -139,25 +140,30 @@ fun CommerceStorefrontScreen(
     onToggleWishlist: (String) -> Unit,
     onCheckout: (CheckoutPayload) -> Unit,
     onFindCoupon: (String) -> ShopPromotion?,
+    approvedSellers: List<ShopSeller> = emptyList(),
     onOpenVoucherData: () -> Unit = {},
+    onOpenSellerCenter: () -> Unit = {},
     onChatSeller: (ShopProduct?) -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(ProductCategory.ALL) }
+    var selectedSellerUid by remember { mutableStateOf<String?>(null) }
     var selectedProduct by remember { mutableStateOf<ShopProduct?>(null) }
     var playingVideoProduct by remember { mutableStateOf<ShopProduct?>(null) }
 
     val activeProducts = remember(products) { products.filter { it.active } }
-    val filteredProducts = remember(activeProducts, searchQuery, selectedCategory) {
+    val filteredProducts = remember(activeProducts, searchQuery, selectedCategory, selectedSellerUid) {
         activeProducts.filter { p ->
             val matchCat = selectedCategory == ProductCategory.ALL || p.parsedCategory == selectedCategory
+            val matchSeller = selectedSellerUid == null || p.sellerUid == selectedSellerUid
             val q = searchQuery.trim()
             val matchQ = q.isBlank() ||
                 p.name.contains(q, true) ||
                 p.description.contains(q, true) ||
                 p.sku.contains(q, true) ||
+                p.sellerName.contains(q, true) ||
                 p.parsedCategory.label.contains(q, true)
-            matchCat && matchQ
+            matchCat && matchSeller && matchQ
         }
     }
     val flashPromos = remember(promotions) { promotions.filter { it.active && it.flashSale } }
@@ -409,6 +415,70 @@ fun CommerceStorefrontScreen(
             }
         }
 
+        // Pinduoduo / 1688 Style Verified Shops Strip
+        item {
+            val shopEntries = remember(activeProducts, approvedSellers) {
+                buildList {
+                    add(Triple("BAQEER", "Baqeer SmartX", activeProducts.count { it.sellerUid == "BAQEER" }))
+                    approvedSellers.forEach { s ->
+                        val uid = s.ownerUid.ifBlank { s.id }
+                        if (uid.isNotBlank() && uid != "BAQEER") {
+                            add(Triple(uid, s.businessName.ifBlank { s.ownerName }, activeProducts.count { it.sellerUid == uid }))
+                        }
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = ShopStrings.shopsTitle(language),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    TextButton(
+                        onClick = onOpenSellerCenter,
+                        modifier = Modifier.testTag("storefront_open_shop_btn")
+                    ) {
+                        Text(ShopStrings.sellHere(language), color = ChampagneGold, fontWeight = FontWeight.Bold)
+                    }
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        FilterChip(
+                            selected = selectedSellerUid == null,
+                            onClick = { selectedSellerUid = null },
+                            label = { Text(if (language == ShopLanguage.HAUSA) "Duka" else "All Shops") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = GoldContainer,
+                                selectedLabelColor = ChampagneGold
+                            ),
+                            modifier = Modifier.height(48.dp)
+                        )
+                    }
+                    items(shopEntries, key = { it.first }) { (uid, shopName, count) ->
+                        FilterChip(
+                            selected = selectedSellerUid == uid,
+                            onClick = { selectedSellerUid = if (selectedSellerUid == uid) null else uid },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.Storefront, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            label = { Text("$shopName ($count)", maxLines = 1) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = GoldContainer,
+                                selectedLabelColor = ChampagneGold
+                            ),
+                            modifier = Modifier.height(48.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         // Section Header
         item {
             Row(
@@ -417,15 +487,15 @@ fun CommerceStorefrontScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (selectedCategory == ProductCategory.ALL)
+                    text = if (selectedCategory == ProductCategory.ALL && selectedSellerUid == null)
                         if (language == ShopLanguage.HAUSA) "Kayan da ake siyarwa (${filteredProducts.size})" else "Recommended (${filteredProducts.size})"
                     else "${selectedCategory.display(language)} (${filteredProducts.size})",
                     style = MaterialTheme.typography.titleMedium,
                     color = TextPrimary,
                     fontWeight = FontWeight.Bold
                 )
-                if (selectedCategory != ProductCategory.ALL || searchQuery.isNotBlank()) {
-                    TextButton(onClick = { selectedCategory = ProductCategory.ALL; searchQuery = "" }) {
+                if (selectedCategory != ProductCategory.ALL || selectedSellerUid != null || searchQuery.isNotBlank()) {
+                    TextButton(onClick = { selectedCategory = ProductCategory.ALL; selectedSellerUid = null; searchQuery = "" }) {
                         Text(if (language == ShopLanguage.HAUSA) "Duka" else "See All", color = ChampagneGold)
                     }
                 }
@@ -629,6 +699,7 @@ fun CommerceStorefrontScreen(
             profile = profile,
             cart = cart,
             settings = settings,
+            approvedSellers = approvedSellers,
             language = language,
             walletBalanceNgn = walletBalanceNgn,
             onDismiss = onDismissCartDialog,
@@ -777,6 +848,13 @@ private fun ShoplineProductGridCard(
                     lineHeight = 17.sp
                 )
                 Text(
+                    text = product.sellerName.ifBlank { "Baqeer SmartX" },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ChampagneGold.copy(alpha = 0.9f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
                     text = when {
                         product.isOutOfStock -> ShopStrings.outOfStock(language)
                         product.isLowStock -> "${ShopStrings.lowStock(language)} • ${product.stockQty}"
@@ -864,6 +942,7 @@ private fun CartCheckoutDialog(
     profile: UserProfile,
     cart: List<CartItem>,
     settings: ShopSettings,
+    approvedSellers: List<ShopSeller>,
     language: ShopLanguage,
     walletBalanceNgn: Long,
     onDismiss: () -> Unit,
@@ -879,6 +958,20 @@ private fun CartCheckoutDialog(
     var error by remember { mutableStateOf<String?>(null) }
     var copiedLabel by remember { mutableStateOf<String?>(null) }
     val transferTrackingId = remember { generateTransferTrackingId() }
+
+    // Resolve bank details from the seller if buying from a single third-party shop with bank info
+    val distinctSellerUids = remember(cart) { cart.map { it.product.sellerUid.ifBlank { "BAQEER" } }.distinct() }
+    val matchedSeller = remember(distinctSellerUids, approvedSellers) {
+        val singleUid = distinctSellerUids.singleOrNull()
+        if (singleUid != null && singleUid != "BAQEER") {
+            approvedSellers.firstOrNull { (it.ownerUid == singleUid || it.id == singleUid) && it.hasBankAccount }
+        } else null
+    }
+    val transferBankName = matchedSeller?.bankName ?: settings.bankName
+    val transferAccountNumber = matchedSeller?.accountNumber ?: settings.accountNumber
+    val transferAccountName = matchedSeller?.accountName ?: settings.accountName
+    val transferHasBank = transferBankName.isNotBlank() && transferAccountNumber.isNotBlank()
+    val transferOwnerLabel = matchedSeller?.businessName ?: settings.businessName
 
     val subtotal = cart.sumOf { it.lineTotalNgn }
     val appliedPromo = onFindCoupon(couponCode)
@@ -1013,7 +1106,12 @@ private fun CartCheckoutDialog(
                                         )
                                     }
 
-                                    if (settings.hasBankAccount) {
+                                    if (transferHasBank) {
+                                        Text(
+                                            text = "Paying: $transferOwnerLabel",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ChampagneGold
+                                        )
                                         Surface(
                                             color = SurfaceNavy,
                                             shape = RoundedCornerShape(10.dp),
@@ -1025,18 +1123,18 @@ private fun CartCheckoutDialog(
                                                 horizontalArrangement = Arrangement.SpaceBetween
                                             ) {
                                                 Column(modifier = Modifier.weight(1f)) {
-                                                    Text(settings.bankName, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                                    Text(transferBankName, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                                                     Text(
-                                                        text = settings.accountNumber,
+                                                        text = transferAccountNumber,
                                                         fontFamily = JetBrainsMonoFontFamily,
                                                         fontWeight = FontWeight.ExtraBold,
                                                         fontSize = 18.sp,
                                                         color = TextPrimary
                                                     )
-                                                    Text(settings.accountName, style = MaterialTheme.typography.bodySmall, color = ChampagneGold)
+                                                    Text(transferAccountName, style = MaterialTheme.typography.bodySmall, color = ChampagneGold)
                                                 }
                                                 IconButton(
-                                                    onClick = { copyText("Account Number", settings.accountNumber) },
+                                                    onClick = { copyText("Account Number", transferAccountNumber) },
                                                     modifier = Modifier.testTag("copy_account_number_btn")
                                                 ) {
                                                     Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy account number", tint = RoyalGold)
@@ -1046,9 +1144,9 @@ private fun CartCheckoutDialog(
                                     } else {
                                         Text(
                                             text = if (language == ShopLanguage.HAUSA)
-                                                "Admin bai sa lambar banki a Ecosystem Settings ba tukunna. Yi Chat da mai kaya ko ka zabi Wallet / Pay on Delivery."
+                                                "Mai kaya bai sa lambar banki tukunna. Yi Chat da mai kaya ko ka zabi Wallet / Pay on Delivery."
                                             else
-                                                "Store bank account is not configured yet in Ecosystem Settings. Please message the seller or use Wallet / Pay on Delivery.",
+                                                "Bank account is not configured yet for this shop. Please chat the seller or use Wallet / Pay on Delivery.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = WarningAmber
                                         )

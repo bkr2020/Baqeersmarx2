@@ -1202,3 +1202,267 @@ test("Multi-photo/video products, transferTrackingId orders, and buyer-seller di
     admin.collection("shop_chats").doc("chat_a_1").collection("messages").doc("m_1").delete()
   );
 });
+
+test("Multi-vendor marketplace: seller profiles & bank info, own-product CRUD, sole vs multi-seller orders, notifications, seller chat", async () => {
+  await seedBaseFixtures();
+  const agentA = testEnv.authenticatedContext(AGENT_A_UID).firestore();
+  const agentB = testEnv.authenticatedContext(AGENT_B_UID).firestore();
+  const admin = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const t = pastDate(10000);
+
+  // Agent A applies as a seller with bank transfer details (starts PENDING)
+  await assertSucceeds(
+    agentA.collection("shop_sellers").doc(AGENT_A_UID).set({
+      ownerUid: AGENT_A_UID,
+      businessName: "Kano Gold Plaza",
+      ownerName: "Agent Alpha",
+      phone: "08031112222",
+      categoryFocus: "Jewelry & Fabrics",
+      bankName: "Opay",
+      accountName: "Kano Gold Plaza",
+      accountNumber: "8031112222",
+      status: "PENDING",
+      commissionPercent: 5,
+      totalSalesNgn: 0,
+      pendingPayoutNgn: 0,
+      paidOutNgn: 0,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // Another user (Agent B) cannot read Agent A's PENDING seller application
+  await assertFails(agentB.collection("shop_sellers").doc(AGENT_A_UID).get());
+
+  // Seller owner can update own bank/shop details, but CANNOT self-approve or alter commission/sales
+  await assertSucceeds(
+    agentA.collection("shop_sellers").doc(AGENT_A_UID).update({
+      bankName: "Moniepoint",
+      accountName: "Kano Gold Ltd",
+      accountNumber: "5012345678",
+      phone: "08039998888",
+      updatedAt: pastDate(8000),
+    })
+  );
+  await assertFails(
+    agentA.collection("shop_sellers").doc(AGENT_A_UID).update({
+      status: "APPROVED",
+      updatedAt: pastDate(7500),
+    })
+  );
+  await assertFails(
+    agentA.collection("shop_sellers").doc(AGENT_A_UID).update({
+      commissionPercent: 0,
+      updatedAt: pastDate(7500),
+    })
+  );
+  await assertFails(
+    agentA.collection("shop_sellers").doc(AGENT_A_UID).update({
+      totalSalesNgn: 500000,
+      updatedAt: pastDate(7500),
+    })
+  );
+
+  // Admin approves seller and sends SELLER_STATUS_UPDATE notification
+  await assertSucceeds(
+    admin.collection("shop_sellers").doc(AGENT_A_UID).update({
+      status: "APPROVED",
+      commissionPercent: 7,
+      updatedAt: pastDate(7000),
+    })
+  );
+  await assertSucceeds(
+    admin.collection("notifications").doc("ntf_seller_ok").set({
+      recipientUid: AGENT_A_UID,
+      title: "Your Shop is Approved!",
+      message: "You can now list products in SmartX Market.",
+      type: "SELLER_STATUS_UPDATE",
+      read: false,
+      referenceId: AGENT_A_UID,
+      createdAt: pastDate(7000),
+    })
+  );
+
+  // Signed-in buyer (Agent B) can now read & query APPROVED sellers (to view shops & bank info)
+  await assertSucceeds(agentB.collection("shop_sellers").doc(AGENT_A_UID).get());
+  await assertSucceeds(
+    agentB.collection("shop_sellers").where("status", "==", "APPROVED").get()
+  );
+
+  // Admin creates a Baqeer SmartX product
+  const baseProd = {
+    sku: "BSX-001",
+    name: "Baqeer Official Watch",
+    description: "Official store product",
+    category: "WATCHES",
+    variantLabel: "Silver",
+    costPriceNgn: 10000,
+    wholesalePriceNgn: 14000,
+    retailPriceNgn: 18000,
+    discountPriceNgn: 0,
+    stockQty: 10,
+    lowStockThreshold: 2,
+    branchId: "MAIN",
+    sellerUid: "BAQEER",
+    sellerName: "Baqeer SmartX",
+    featured: true,
+    active: true,
+    createdAt: t,
+    updatedAt: t,
+  };
+  await assertSucceeds(admin.collection("shop_products").doc("prd_admin").set(baseProd));
+
+  // Approved seller (Agent A) can create, update, and delete OWN product
+  await assertSucceeds(
+    agentA.collection("shop_products").doc("prd_seller_a").set({
+      ...baseProd,
+      sku: "KGP-001",
+      name: "Kano Gold Bangle",
+      sellerUid: AGENT_A_UID,
+      sellerName: "Kano Gold Plaza",
+      featured: false,
+    })
+  );
+  await assertSucceeds(
+    agentA.collection("shop_products").doc("prd_seller_a").update({
+      retailPriceNgn: 19500,
+      updatedAt: pastDate(6000),
+    })
+  );
+
+  // Approved seller CANNOT create product spoofed as another seller, or edit/delete Admin's product
+  await assertFails(
+    agentA.collection("shop_products").doc("prd_spoof").set({
+      ...baseProd,
+      sku: "SPF-001",
+      sellerUid: "BAQEER",
+    })
+  );
+  await assertFails(
+    agentA.collection("shop_products").doc("prd_admin").update({
+      retailPriceNgn: 100,
+      updatedAt: pastDate(6000),
+    })
+  );
+  await assertFails(agentA.collection("shop_products").doc("prd_admin").delete());
+  await assertFails(agentB.collection("shop_products").doc("prd_seller_a").delete());
+
+  // Buyer (Agent B) places single-seller order for Agent A & notifies Agent A
+  const orderBase = {
+    orderNumber: "BSX-270101-SLR01",
+    channel: "STOREFRONT",
+    buyerUid: AGENT_B_UID,
+    buyerName: "Agent Beta",
+    buyerPhone: "08023334444",
+    deliveryAddress: "Abuja",
+    itemsSummary: "1x Kano Gold Bangle",
+    itemCount: 1,
+    subtotalNgn: 19500,
+    discountNgn: 0,
+    deliveryFeeNgn: 1500,
+    totalNgn: 21000,
+    totalCostNgn: 10000,
+    couponCode: "",
+    paymentMethod: "BANK_TRANSFER",
+    transferTrackingId: "BSX-TRK-SLR01",
+    branchId: "MAIN",
+    status: "PENDING",
+    timelineNote: "Awaiting transfer",
+    sellerCommissionNgn: 0,
+    handledByUid: AGENT_B_UID,
+    handledByName: "Agent Beta",
+    createdAt: t,
+    updatedAt: t,
+  };
+  await assertSucceeds(
+    agentB.collection("shop_orders").doc("ord_solo").set({
+      ...orderBase,
+      sellerUids: [AGENT_A_UID],
+    })
+  );
+  await assertSucceeds(
+    agentB.collection("notifications").doc("ntf_to_seller").set({
+      recipientUid: AGENT_A_UID,
+      title: "New Sale! BSX-270101-SLR01",
+      message: "Agent Beta ordered your item",
+      type: "SHOP_ORDER_SUBMITTED",
+      read: false,
+      referenceId: "ord_solo",
+      createdAt: t,
+    })
+  );
+  // Buyer cannot send fake SHOP_ORDER_SUBMITTED to a non-seller user
+  await assertFails(
+    agentA.collection("notifications").doc("ntf_to_random").set({
+      recipientUid: AGENT_B_UID,
+      title: "Fake Sale",
+      message: "Spam",
+      type: "SHOP_ORDER_SUBMITTED",
+      read: false,
+      referenceId: "ord_solo",
+      createdAt: t,
+    })
+  );
+
+  // Seller (Agent A) can query & update status on single-seller order
+  await assertSucceeds(
+    agentA.collection("shop_orders").where("sellerUids", "array-contains", AGENT_A_UID).get()
+  );
+  await assertSucceeds(
+    agentA.collection("shop_orders").doc("ord_solo").update({
+      status: "DISPATCHED",
+      timelineNote: "Sent via GIG Logistics",
+      handledByUid: AGENT_A_UID,
+      handledByName: "Agent Alpha",
+      updatedAt: pastDate(4000),
+    })
+  );
+
+  // Multi-seller order: Agent A can read it, CANNOT update its status directly
+  await assertSucceeds(
+    agentB.collection("shop_orders").doc("ord_multi").set({
+      ...orderBase,
+      orderNumber: "BSX-270101-MLT01",
+      sellerUids: [AGENT_A_UID, "BAQEER"],
+    })
+  );
+  await assertSucceeds(agentA.collection("shop_orders").doc("ord_multi").get());
+  await assertFails(
+    agentA.collection("shop_orders").doc("ord_multi").update({
+      status: "DISPATCHED",
+      timelineNote: "Unauthorized change",
+      handledByUid: AGENT_A_UID,
+      handledByName: "Agent Alpha",
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // Buyer-to-Seller direct chat: Agent B messages Agent A, Agent A lists & replies
+  await assertSucceeds(
+    agentB.collection("shop_chats").doc("chat_b_to_a").set({
+      buyerUid: AGENT_B_UID,
+      buyerName: "Agent Beta",
+      sellerUid: AGENT_A_UID,
+      sellerName: "Kano Gold Plaza",
+      productId: "prd_seller_a",
+      productName: "Kano Gold Bangle",
+      lastMessage: "",
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    agentA.collection("shop_chats").where("sellerUid", "==", AGENT_A_UID).get()
+  );
+  await assertSucceeds(
+    agentA.collection("shop_chats").doc("chat_b_to_a").collection("messages").doc("msg_reply").set({
+      senderUid: AGENT_A_UID,
+      senderName: "Agent Alpha",
+      text: "Yes, in stock and ready to ship!",
+      createdAt: pastDate(2000),
+    })
+  );
+
+  // Approved seller can delete their own product
+  await assertSucceeds(agentA.collection("shop_products").doc("prd_seller_a").delete());
+});

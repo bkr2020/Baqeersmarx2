@@ -100,6 +100,9 @@ import kotlinx.coroutines.launch
 fun CommerceInventoryScreen(
     products: List<ShopProduct>,
     branches: List<ShopBranch>,
+    isAdmin: Boolean = true,
+    currentSellerUid: String = "BAQEER",
+    shopTitle: String = "Baqeer SmartX",
     onSaveProduct: (
         existingId: String?,
         sku: String,
@@ -125,10 +128,13 @@ fun CommerceInventoryScreen(
     var showCreate by remember { mutableStateOf(false) }
     var onlyLowStock by remember { mutableStateOf(false) }
 
-    val lowStockCount = products.count { it.isLowStock || it.isOutOfStock }
-    val inventoryCostValue = products.sumOf { it.costPriceNgn * it.stockQty.coerceAtLeast(0L) }
-    val displayed = remember(products, onlyLowStock) {
-        if (onlyLowStock) products.filter { it.isLowStock || it.isOutOfStock } else products
+    val scopedProducts = remember(products, isAdmin, currentSellerUid) {
+        if (isAdmin) products else products.filter { it.sellerUid == currentSellerUid }
+    }
+    val lowStockCount = scopedProducts.count { it.isLowStock || it.isOutOfStock }
+    val inventoryCostValue = scopedProducts.sumOf { it.costPriceNgn * it.stockQty.coerceAtLeast(0L) }
+    val displayed = remember(scopedProducts, onlyLowStock) {
+        if (onlyLowStock) scopedProducts.filter { it.isLowStock || it.isOutOfStock } else scopedProducts
     }
 
     LazyColumn(
@@ -138,7 +144,7 @@ fun CommerceInventoryScreen(
     ) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                KpiTile("Total SKUs", products.size.toString(), Icons.Outlined.Inventory2, InfoSky, Modifier.weight(1f))
+                KpiTile(if (isAdmin) "Total SKUs" else "My Listings", scopedProducts.size.toString(), Icons.Outlined.Inventory2, InfoSky, Modifier.weight(1f))
                 KpiTile("Low / Out Stock", lowStockCount.toString(), Icons.Outlined.WarningAmber, if (lowStockCount > 0) WarningAmber else SuccessEmerald, Modifier.weight(1f))
             }
         }
@@ -149,8 +155,8 @@ fun CommerceInventoryScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text("STOCK VALUE (AT COST)", style = MaterialTheme.typography.labelSmall, color = ChampagneGold)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(if (isAdmin) "STOCK VALUE (AT COST)" else shopTitle.uppercase(), style = MaterialTheme.typography.labelSmall, color = ChampagneGold)
                         Text(formatNgn(inventoryCostValue), style = MaterialTheme.typography.headlineSmall, fontFamily = JetBrainsMonoFontFamily, color = TextPrimary)
                     }
                     Button(
@@ -171,7 +177,7 @@ fun CommerceInventoryScreen(
                 FilterChip(
                     selected = !onlyLowStock,
                     onClick = { onlyLowStock = false },
-                    label = { Text("All (${products.size})") },
+                    label = { Text("All (${scopedProducts.size})") },
                     modifier = Modifier.height(48.dp)
                 )
                 FilterChip(
@@ -292,6 +298,7 @@ fun CommerceInventoryScreen(
         ProductEditorDialog(
             initial = editingProduct,
             branches = branches,
+            isAdmin = isAdmin,
             onDismiss = { showCreate = false; editingProduct = null },
             onSave = { sku, name, desc, cat, variant, cost, wholesale, retail, discount, qty, low, branch, imgs, vid, feat, act ->
                 onSaveProduct(editingProduct?.id, sku, name, desc, cat, variant, cost, wholesale, retail, discount, qty, low, branch, imgs, vid, feat, act)
@@ -306,6 +313,7 @@ fun CommerceInventoryScreen(
 private fun ProductEditorDialog(
     initial: ShopProduct?,
     branches: List<ShopBranch>,
+    isAdmin: Boolean,
     onDismiss: () -> Unit,
     onSave: (String, String, String, ProductCategory, String, Long, Long, Long, Long, Long, Long, String, List<String>, String, Boolean, Boolean) -> Unit
 ) {
@@ -566,9 +574,11 @@ private fun ProductEditorDialog(
                     OutlinedTextField(value = desc, onValueChange = { desc = it.take(400) }, label = { Text("Description") }, modifier = Modifier.fillMaxWidth())
                 }
                 item {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Featured in Storefront", color = TextPrimary, style = MaterialTheme.typography.bodyMedium)
-                        Switch(checked = featured, onCheckedChange = { featured = it })
+                    if (isAdmin) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Featured in Storefront", color = TextPrimary, style = MaterialTheme.typography.bodyMedium)
+                            Switch(checked = featured, onCheckedChange = { featured = it })
+                        }
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Active & Visible", color = TextPrimary, style = MaterialTheme.typography.bodyMedium)

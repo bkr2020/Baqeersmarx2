@@ -72,15 +72,20 @@ import com.example.ui.theme.WarningContainer
 fun CommerceOrdersScreen(
     orders: List<ShopOrder>,
     isAdmin: Boolean,
+    isApprovedSeller: Boolean = false,
+    sellerOrders: List<ShopOrder> = emptyList(),
+    currentUserId: String = "",
     onUpdateStatus: (String, ShopOrderStatus, String) -> Unit
 ) {
     val context = LocalContext.current
+    var showSellerSales by remember(isApprovedSeller, isAdmin) { mutableStateOf(isApprovedSeller && !isAdmin) }
     var statusFilter by remember { mutableStateOf<ShopOrderStatus?>(null) }
     var managingOrder by remember { mutableStateOf<ShopOrder?>(null) }
     var copiedOrderId by remember { mutableStateOf<String?>(null) }
 
-    val filtered = remember(orders, statusFilter) {
-        val base = if (statusFilter == null) orders else orders.filter { it.parsedStatus == statusFilter }
+    val sourceOrders = if (isApprovedSeller && !isAdmin && showSellerSales) sellerOrders else orders
+    val filtered = remember(sourceOrders, statusFilter) {
+        val base = if (statusFilter == null) sourceOrders else sourceOrders.filter { it.parsedStatus == statusFilter }
         base.sortedByDescending { it.createdAt?.seconds ?: 0L }
     }
 
@@ -89,13 +94,33 @@ fun CommerceOrdersScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (isApprovedSeller && !isAdmin) {
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = showSellerSales,
+                        onClick = { showSellerSales = true; statusFilter = null },
+                        label = { Text("My Sales (${sellerOrders.size})") },
+                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = GoldContainer, selectedLabelColor = ChampagneGold),
+                        modifier = Modifier.height(48.dp)
+                    )
+                    FilterChip(
+                        selected = !showSellerSales,
+                        onClick = { showSellerSales = false; statusFilter = null },
+                        label = { Text("My Purchases (${orders.size})") },
+                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = GoldContainer, selectedLabelColor = ChampagneGold),
+                        modifier = Modifier.height(48.dp)
+                    )
+                }
+            }
+        }
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
                     FilterChip(
                         selected = statusFilter == null,
                         onClick = { statusFilter = null },
-                        label = { Text("All (${orders.size})") },
+                        label = { Text("All (${sourceOrders.size})") },
                         colors = FilterChipDefaults.filterChipColors(selectedContainerColor = GoldContainer, selectedLabelColor = ChampagneGold),
                         modifier = Modifier.height(48.dp)
                     )
@@ -177,12 +202,15 @@ fun CommerceOrdersScreen(
                         Text(formatTimestamp(order.createdAt), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                         Text(formatNgn(order.totalNgn), fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, color = TextPrimary)
                     }
-                    if (isAdmin) {
-                        Text(
-                            "Gross Profit: ${formatNgn(order.grossProfitNgn)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (order.grossProfitNgn >= 0) SuccessEmerald else ErrorCrimson
-                        )
+                    val canSellerManage = isApprovedSeller && showSellerSales && order.sellerUids.size == 1 && currentUserId in order.sellerUids
+                    if (isAdmin || canSellerManage) {
+                        if (isAdmin) {
+                            Text(
+                                "Gross Profit: ${formatNgn(order.grossProfitNgn)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (order.grossProfitNgn >= 0) SuccessEmerald else ErrorCrimson
+                            )
+                        }
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(
                             onClick = { managingOrder = order },

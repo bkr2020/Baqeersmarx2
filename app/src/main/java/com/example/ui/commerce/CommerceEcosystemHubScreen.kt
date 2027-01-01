@@ -421,64 +421,205 @@ fun SellersMarketplaceScreen(
     isAdmin: Boolean,
     profile: UserProfile,
     sellers: List<ShopSeller>,
-    onApply: (String, String, String) -> Unit,
-    onUpdateStatus: (String, SellerStatus, Long) -> Unit
+    mySeller: ShopSeller? = null,
+    myProductCount: Int = 0,
+    onApply: (String, String, String, String, String, String) -> Unit,
+    onUpdateProfile: (String, String, String, String, String, String) -> Unit = { _, _, _, _, _, _ -> },
+    onUpdateStatus: (String, SellerStatus, Long) -> Unit,
+    onOpenMyProducts: () -> Unit = {}
 ) {
-    var bizName by remember { mutableStateOf("") }
-    var phone by remember { mutableStateOf(profile.phone) }
-    var category by remember { mutableStateOf("Jewelry & Beauty") }
-    val myApp = sellers.firstOrNull { it.ownerUid == profile.userId }
+    val currentSeller = mySeller ?: sellers.firstOrNull { it.ownerUid == profile.userId }
+    var bizName by remember(currentSeller) { mutableStateOf(currentSeller?.businessName.orEmpty()) }
+    var phone by remember(currentSeller) { mutableStateOf(currentSeller?.phone?.ifBlank { profile.phone } ?: profile.phone) }
+    var category by remember(currentSeller) { mutableStateOf(currentSeller?.categoryFocus?.ifBlank { "Jewelry & Beauty" } ?: "Jewelry & Beauty") }
+    var bankName by remember(currentSeller) { mutableStateOf(currentSeller?.bankName.orEmpty()) }
+    var accountNumber by remember(currentSeller) { mutableStateOf(currentSeller?.accountNumber.orEmpty()) }
+    var accountName by remember(currentSeller) { mutableStateOf(currentSeller?.accountName.orEmpty()) }
 
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (!isAdmin && myApp == null) {
+        // Non-Admin Seller Onboarding / My Shop Dashboard
+        if (!isAdmin) {
+            if (currentSeller == null) {
+                item {
+                    VaultCard(highlightGold = true) {
+                        Text("Open Your Shop on SmartX", style = MaterialTheme.typography.titleMedium, color = ChampagneGold)
+                        Text(
+                            "Sell like Pinduoduo, 1688 & Alibaba: list your products with up to 5 photos & video, chat directly with buyers, and receive bank transfers straight to your account.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(value = bizName, onValueChange = { bizName = it.take(80) }, label = { Text("Shop / Business Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(value = phone, onValueChange = { phone = it.take(24) }, label = { Text("Business Phone Number") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(value = category, onValueChange = { category = it.take(60) }, label = { Text("What do you sell?") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(8.dp))
+                        Text("Your Bank Account (shown to buyers choosing Transfer)", style = MaterialTheme.typography.labelMedium, color = ChampagneGold)
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(value = bankName, onValueChange = { bankName = it.take(60) }, label = { Text("Bank Name (e.g. OPay / Moniepoint / GTBank)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(value = accountNumber, onValueChange = { accountNumber = it.filter(Char::isDigit).take(15) }, label = { Text("Account Number") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(value = accountName, onValueChange = { accountName = it.take(80) }, label = { Text("Account Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(12.dp))
+                        Button(
+                            onClick = {
+                                if (bizName.trim().length >= 2) {
+                                    onApply(bizName, phone, category, bankName, accountName, accountNumber)
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = RoyalGold, contentColor = OnGold),
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("submit_seller_application_btn")
+                        ) { Text("Submit Shop Application", fontWeight = FontWeight.Bold) }
+                    }
+                }
+            } else {
+                val (fg, bg) = when (currentSeller.parsedStatus) {
+                    SellerStatus.APPROVED -> SuccessEmerald to SuccessContainer
+                    SellerStatus.PENDING -> WarningAmber to WarningContainer
+                    SellerStatus.SUSPENDED -> ErrorCrimson to ErrorContainer
+                }
+                item {
+                    VaultCard(highlightGold = true) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(currentSeller.businessName, style = MaterialTheme.typography.titleLarge, color = TextPrimary, fontWeight = FontWeight.Bold)
+                                Text("${currentSeller.categoryFocus} • ${currentSeller.commissionPercent}% marketplace fee", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            }
+                            StatusPill(currentSeller.parsedStatus.label, fg, bg)
+                        }
+                        if (currentSeller.parsedStatus == SellerStatus.APPROVED) {
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                KpiTile("My Products", myProductCount.toString(), Icons.Outlined.Store, ChampagneGold, Modifier.weight(1f))
+                                KpiTile("Total Sales", formatNgn(currentSeller.totalSalesNgn), Icons.Outlined.AccountBalance, SuccessEmerald, Modifier.weight(1f))
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Button(
+                                onClick = onOpenMyProducts,
+                                colors = ButtonDefaults.buttonColors(containerColor = RoyalGold, contentColor = OnGold),
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("seller_manage_products_btn")
+                            ) {
+                                Icon(Icons.Outlined.Storefront, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Manage My Products & Media", fontWeight = FontWeight.Bold)
+                            }
+                        } else if (currentSeller.parsedStatus == SellerStatus.PENDING) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "Your shop application is awaiting Admin approval. Once approved, your My Shop tab will unlock so you can post products.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = WarningAmber
+                            )
+                        }
+                    }
+                }
+                item {
+                    VaultCard {
+                        Text("Edit Shop & Bank Account Details", style = MaterialTheme.typography.titleMedium, color = ChampagneGold)
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(value = bizName, onValueChange = { bizName = it.take(80) }, label = { Text("Shop / Business Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(value = phone, onValueChange = { phone = it.take(24) }, label = { Text("Business Phone") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(value = category, onValueChange = { category = it.take(60) }, label = { Text("Category Focus") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(value = bankName, onValueChange = { bankName = it.take(60) }, label = { Text("Bank Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(value = accountNumber, onValueChange = { accountNumber = it.filter(Char::isDigit).take(15) }, label = { Text("Account Number") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(value = accountName, onValueChange = { accountName = it.take(80) }, label = { Text("Account Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(10.dp))
+                        Button(
+                            onClick = {
+                                if (bizName.trim().length >= 2) {
+                                    onUpdateProfile(bizName, phone, category, bankName, accountName, accountNumber)
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = RoyalGold, contentColor = OnGold),
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("seller_save_profile_btn")
+                        ) { Text("Save Shop & Bank Details", fontWeight = FontWeight.Bold) }
+                    }
+                }
+            }
+        }
+
+        // Admin View: Manage All Sellers & Grant Selling Permission
+        if (isAdmin) {
             item {
                 VaultCard(highlightGold = true) {
-                    Text("Become a SmartX Seller", style = MaterialTheme.typography.titleMedium, color = ChampagneGold)
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(value = bizName, onValueChange = { bizName = it.take(80) }, label = { Text("Business / Store Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(value = phone, onValueChange = { phone = it.take(24) }, label = { Text("Phone Number") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(value = category, onValueChange = { category = it.take(60) }, label = { Text("Product Focus") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(10.dp))
-                    Button(
-                        onClick = { if (bizName.trim().length >= 2) onApply(bizName, phone, category) },
-                        colors = ButtonDefaults.buttonColors(containerColor = RoyalGold, contentColor = OnGold),
-                        modifier = Modifier.fillMaxWidth().height(48.dp)
-                    ) { Text("Submit Seller Application", fontWeight = FontWeight.Bold) }
+                    Text("Multi-Vendor Marketplace (Pinduoduo / 1688 Style)", style = MaterialTheme.typography.titleMedium, color = ChampagneGold)
+                    Text(
+                        "Approve any user here so they can open their own shop, post products (up to 5 photos & video), chat with customers, and receive direct transfers.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
                 }
             }
-        }
-        if (sellers.isEmpty() && isAdmin) {
-            item { EmptyStateCard("No Seller Applications", "Third-party merchants who apply will appear here for approval.") }
-        }
-        items(sellers, key = { it.id }) { s ->
-            val (fg, bg) = when (s.parsedStatus) {
-                SellerStatus.APPROVED -> SuccessEmerald to SuccessContainer
-                SellerStatus.PENDING -> WarningAmber to WarningContainer
-                SellerStatus.SUSPENDED -> ErrorCrimson to ErrorContainer
+            if (sellers.isEmpty()) {
+                item { EmptyStateCard("No Seller Applications", "Users who tap Open Shop in SmartX Market will appear here for approval.") }
             }
-            VaultCard {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(s.businessName, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                        Text("${s.ownerName} • ${s.categoryFocus} • ${s.commissionPercent}% fee", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            items(sellers, key = { it.id }) { s ->
+                var commText by remember(s.id, s.commissionPercent) { mutableStateOf(s.commissionPercent.toString()) }
+                val (fg, bg) = when (s.parsedStatus) {
+                    SellerStatus.APPROVED -> SuccessEmerald to SuccessContainer
+                    SellerStatus.PENDING -> WarningAmber to WarningContainer
+                    SellerStatus.SUSPENDED -> ErrorCrimson to ErrorContainer
+                }
+                VaultCard(highlightGold = s.parsedStatus == SellerStatus.PENDING) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(s.businessName, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                            Text("${s.ownerName} • ${s.phone.ifBlank { "No phone" }}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            Text("${s.categoryFocus} • ${s.commissionPercent}% fee", style = MaterialTheme.typography.labelSmall, color = ChampagneGold)
+                        }
+                        StatusPill(s.parsedStatus.label, fg, bg)
                     }
-                    StatusPill(s.parsedStatus.label, fg, bg)
-                }
-                Spacer(Modifier.height(6.dp))
-                SummaryLine("Total Sales", formatNgn(s.totalSalesNgn))
-                SummaryLine("Pending Payout", formatNgn(s.pendingPayoutNgn), ChampagneGold)
-                SummaryLine("Paid Out", formatNgn(s.paidOutNgn), SuccessEmerald)
-                if (isAdmin) {
+                    if (s.hasBankAccount) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Bank: ${s.bankName} • ${s.accountNumber} (${s.accountName})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = InfoSky,
+                            fontFamily = JetBrainsMonoFontFamily
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    SummaryLine("Total Sales", formatNgn(s.totalSalesNgn))
+                    SummaryLine("Pending Payout", formatNgn(s.pendingPayoutNgn), ChampagneGold)
+                    SummaryLine("Paid Out", formatNgn(s.paidOutNgn), SuccessEmerald)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = commText,
+                        onValueChange = { commText = it.filter(Char::isDigit).take(2) },
+                        label = { Text("Commission % (0-50)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { onUpdateStatus(s.id, SellerStatus.APPROVED, s.commissionPercent) }, colors = ButtonDefaults.buttonColors(containerColor = SuccessEmerald, contentColor = VoidNavy), modifier = Modifier.weight(1f).height(48.dp)) { Text("Approve") }
-                        OutlinedButton(onClick = { onUpdateStatus(s.id, SellerStatus.SUSPENDED, s.commissionPercent) }, modifier = Modifier.weight(1f).height(48.dp)) { Text("Suspend", color = ErrorCrimson) }
+                        Button(
+                            onClick = {
+                                val fee = (commText.toLongOrNull() ?: s.commissionPercent).coerceIn(0L, 50L)
+                                onUpdateStatus(s.id, SellerStatus.APPROVED, fee)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = SuccessEmerald, contentColor = VoidNavy),
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) { Text(if (s.parsedStatus == SellerStatus.APPROVED) "Save Fee" else "Approve") }
+                        OutlinedButton(
+                            onClick = {
+                                val fee = (commText.toLongOrNull() ?: s.commissionPercent).coerceIn(0L, 50L)
+                                onUpdateStatus(s.id, SellerStatus.SUSPENDED, fee)
+                            },
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) { Text("Suspend", color = ErrorCrimson) }
                     }
                 }
             }
         }
+        item { Spacer(Modifier.height(84.dp)) }
     }
 }
 

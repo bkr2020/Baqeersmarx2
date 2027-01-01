@@ -126,7 +126,7 @@ fun CommerceChatScreen(
                 }
             } else {
                 items(threads.sortedByDescending { it.updatedAt?.seconds ?: 0L }, key = { it.id }) { thread ->
-                    val peerName = if (isAdmin) thread.buyerName else thread.sellerName
+                    val peerName = if (isAdmin || thread.sellerUid == profile.userId) thread.buyerName else thread.sellerName
                     VaultCard(
                         onClick = { onSelectThread(thread) },
                         modifier = Modifier.testTag("chat_thread_${thread.id}")
@@ -217,7 +217,7 @@ fun CommerceChatScreen(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (isAdmin) activeThread.buyerName else activeThread.sellerName,
+                            text = if (isAdmin || activeThread.sellerUid == profile.userId) activeThread.buyerName else activeThread.sellerName,
                             style = MaterialTheme.typography.titleMedium,
                             color = TextPrimary,
                             fontWeight = FontWeight.Bold

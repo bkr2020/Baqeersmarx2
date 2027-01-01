@@ -61,6 +61,9 @@ object ShopStrings {
     } else {
         "IMPORTANT: Enter this Tracking ID ($trackingId) in your bank transfer Reference/Narration so we can confirm your payment immediately."
     }
+    fun tabMyShop(lang: ShopLanguage) = if (lang == ShopLanguage.HAUSA) "Shagona" else "My Shop"
+    fun shopsTitle(lang: ShopLanguage) = if (lang == ShopLanguage.HAUSA) "Shagunan Kasuwa" else "Verified Shops"
+    fun sellHere(lang: ShopLanguage) = if (lang == ShopLanguage.HAUSA) "Bude Shago" else "Open Shop"
 }
 
 fun generateTransferTrackingId(): String {
@@ -294,6 +297,7 @@ data class ShopOrder(
     val status: String = ShopOrderStatus.PENDING.name,
     val timelineNote: String = "",
     val sellerCommissionNgn: Long = 0L,
+    val sellerUids: List<String> = emptyList(),
     val handledByUid: String = "",
     val handledByName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -326,6 +330,7 @@ data class ShopSeller(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val parsedStatus: SellerStatus get() = SellerStatus.fromRaw(status)
+    val hasBankAccount: Boolean get() = bankName.isNotBlank() && accountNumber.isNotBlank()
 }
 
 @Keep

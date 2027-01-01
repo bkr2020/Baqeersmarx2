@@ -104,6 +104,43 @@ class CommerceRepository(private val db: FirebaseFirestore) {
         return observeQuery(q, COL_SELLERS)
     }
 
+    fun observeApprovedSellers(): Flow<List<ShopSeller>> =
+        observeQuery(
+            db.collection(COL_SELLERS).whereEqualTo("status", SellerStatus.APPROVED.name),
+            COL_SELLERS
+        )
+
+    fun observeMySeller(uid: String): Flow<ShopSeller?> = callbackFlow {
+        if (uid.isBlank()) {
+            trySend(null)
+            awaitClose { }
+            return@callbackFlow
+        }
+        val reg = db.collection(COL_SELLERS).document(uid)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.GET, "$COL_SELLERS/$uid")
+                    trySend(null)
+                    return@addSnapshotListener
+                }
+                val seller = try {
+                    if (snap?.exists() == true) {
+                        snap.toObject(ShopSeller::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else null
+                } catch (_: Exception) {
+                    null
+                }
+                trySend(seller)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    fun observeSellerOrders(uid: String): Flow<List<ShopOrder>> =
+        observeQuery(
+            db.collection(COL_ORDERS).whereArrayContains("sellerUids", uid),
+            COL_ORDERS
+        )
+
     fun observeCustomers(): Flow<List<ShopCustomer>> =
         observeQuery(db.collection(COL_CUSTOMERS), COL_CUSTOMERS)
 
@@ -287,6 +324,10 @@ class CommerceRepository(private val db: FirebaseFirestore) {
         val walletTxRef = db.collection(COL_WALLET_TX).document(newDocId("wtx"))
         val deliveryRef = db.collection(COL_DELIVERIES).document(newDocId("dlv"))
         val notifRef = db.collection(COL_NOTIFICATIONS).document(newDocId("ntf"))
+        val orderSellerUids = cart.map { it.product.sellerUid.trim().ifBlank { "BAQEER" } }.distinct().take(20)
+        val thirdPartySellerNotifRefs = orderSellerUids
+            .filter { it != "BAQEER" && it != uid }
+            .map { it to db.collection(COL_NOTIFICATIONS).document(newDocId("ntf")) }
 
         db.runTransaction { tx ->
             // ---- PHASE 1: ALL READS FIRST ----
@@ -391,6 +432,7 @@ class CommerceRepository(private val db: FirebaseFirestore) {
                 "status" to initialStatus.name,
                 "timelineNote" to payload.note.ifBlank { "Order placed via ${payload.channel.label}" }.take(300),
                 "sellerCommissionNgn" to 0L,
+                "sellerUids" to orderSellerUids,
                 "handledByUid" to uid,
                 "handledByName" to profile.displayName.take(80),
                 "createdAt" to now,
@@ -506,6 +548,21 @@ class CommerceRepository(private val db: FirebaseFirestore) {
                     )
                 )
             }
+            // Notify each third-party seller whose product was bought
+            thirdPartySellerNotifRefs.forEach { (sellerUid, sNotifRef) ->
+                tx.set(
+                    sNotifRef,
+                    mapOf(
+                        "recipientUid" to sellerUid,
+                        "title" to "New Sale! $orderNumber".take(100),
+                        "message" to "${profile.displayName} ordered your item(s) • ${formatNgn(grandTotal)}".take(300),
+                        "type" to "SHOP_ORDER_SUBMITTED",
+                        "read" to false,
+                        "referenceId" to orderId,
+                        "createdAt" to now
+                    )
+                )
+            }
         }.await()
 
         ShopOrder(
@@ -530,7 +587,8 @@ class CommerceRepository(private val db: FirebaseFirestore) {
             } else "",
             branchId = payload.branchId,
             status = initialStatus.name,
-            timelineNote = payload.note
+            timelineNote = payload.note,
+            sellerUids = orderSellerUids
         )
     }
 
@@ -558,7 +616,10 @@ class CommerceRepository(private val db: FirebaseFirestore) {
         profile: UserProfile,
         businessName: String,
         phone: String,
-        categoryFocus: String
+        categoryFocus: String,
+        bankName: String = "",
+        accountName: String = "",
+        accountNumber: String = ""
     ): Result<Unit> = safeCall(OperationType.CREATE, "$COL_SELLERS/${profile.userId}") {
         val uid = requireUserId()
         val now = FieldValue.serverTimestamp()
@@ -569,6 +630,9 @@ class CommerceRepository(private val db: FirebaseFirestore) {
                 "ownerName" to profile.displayName.take(80),
                 "phone" to phone.trim().take(30),
                 "categoryFocus" to categoryFocus.trim().take(60),
+                "bankName" to bankName.trim().take(80),
+                "accountName" to accountName.trim().take(100),
+                "accountNumber" to accountNumber.filter(Char::isDigit).take(20),
                 "status" to SellerStatus.PENDING.name,
                 "commissionPercent" to 10L,
                 "totalSalesNgn" to 0L,
@@ -580,19 +644,62 @@ class CommerceRepository(private val db: FirebaseFirestore) {
         ).await()
     }
 
+    suspend fun updateSellerProfile(
+        sellerId: String,
+        businessName: String,
+        phone: String,
+        categoryFocus: String,
+        bankName: String,
+        accountName: String,
+        accountNumber: String
+    ): Result<Unit> = safeCall(OperationType.UPDATE, "$COL_SELLERS/$sellerId") {
+        requireUserId()
+        db.collection(COL_SELLERS).document(sellerId).update(
+            mapOf(
+                "businessName" to businessName.trim().take(80),
+                "phone" to phone.trim().take(30),
+                "categoryFocus" to categoryFocus.trim().take(60),
+                "bankName" to bankName.trim().take(80),
+                "accountName" to accountName.trim().take(100),
+                "accountNumber" to accountNumber.filter(Char::isDigit).take(20),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
     suspend fun updateSellerStatus(
         sellerId: String,
         status: SellerStatus,
         commissionPercent: Long
     ): Result<Unit> = safeCall(OperationType.UPDATE, "$COL_SELLERS/$sellerId") {
         requireUserId()
-        db.collection(COL_SELLERS).document(sellerId).update(
+        val now = FieldValue.serverTimestamp()
+        val batch = db.batch()
+        batch.update(
+            db.collection(COL_SELLERS).document(sellerId),
             mapOf(
                 "status" to status.name,
                 "commissionPercent" to commissionPercent.coerceIn(0L, 50L),
-                "updatedAt" to FieldValue.serverTimestamp()
+                "updatedAt" to now
             )
-        ).await()
+        )
+        batch.set(
+            db.collection(COL_NOTIFICATIONS).document(newDocId("ntf")),
+            mapOf(
+                "recipientUid" to sellerId,
+                "title" to if (status == SellerStatus.APPROVED) "Your Shop is Approved!" else "Shop Status: ${status.label}",
+                "message" to if (status == SellerStatus.APPROVED) {
+                    "You can now list your products (up to 5 photos & video), chat buyers, and receive orders in SmartX Market."
+                } else {
+                    "Your seller account status is now ${status.label}."
+                },
+                "type" to "SELLER_STATUS_UPDATE",
+                "read" to false,
+                "referenceId" to sellerId,
+                "createdAt" to now
+            )
+        )
+        batch.commit().await()
     }
 
     // ---- Support Tickets ----
@@ -976,12 +1083,56 @@ class CommerceRepository(private val db: FirebaseFirestore) {
     // ---- Direct Buyer <-> Seller/Admin Chat ----
 
     fun observeChatThreads(isAdmin: Boolean, uid: String): Flow<List<ShopChatThread>> {
-        val q = if (isAdmin) {
-            db.collection(COL_CHATS)
-        } else {
-            db.collection(COL_CHATS).whereEqualTo("buyerUid", uid)
+        if (isAdmin) {
+            return observeQuery(db.collection(COL_CHATS), COL_CHATS)
         }
-        return observeQuery(q, COL_CHATS)
+        return callbackFlow {
+            var buyerThreads: List<ShopChatThread> = emptyList()
+            var sellerThreads: List<ShopChatThread> = emptyList()
+
+            fun emitMerged() {
+                val merged = (buyerThreads + sellerThreads)
+                    .associateBy { it.id }
+                    .values
+                    .sortedByDescending { it.updatedAt?.seconds ?: 0L }
+                trySend(merged)
+            }
+
+            val buyerReg = db.collection(COL_CHATS)
+                .whereEqualTo("buyerUid", uid)
+                .addSnapshotListener { snap, error ->
+                    if (error != null) {
+                        handleFirestoreError(error, OperationType.LIST, COL_CHATS)
+                        return@addSnapshotListener
+                    }
+                    buyerThreads = snap?.documents.orEmpty().mapNotNull { doc ->
+                        try {
+                            doc.toObject(ShopChatThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        } catch (_: Exception) { null }
+                    }
+                    emitMerged()
+                }
+
+            val sellerReg = db.collection(COL_CHATS)
+                .whereEqualTo("sellerUid", uid)
+                .addSnapshotListener { snap, error ->
+                    if (error != null) {
+                        handleFirestoreError(error, OperationType.LIST, COL_CHATS)
+                        return@addSnapshotListener
+                    }
+                    sellerThreads = snap?.documents.orEmpty().mapNotNull { doc ->
+                        try {
+                            doc.toObject(ShopChatThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        } catch (_: Exception) { null }
+                    }
+                    emitMerged()
+                }
+
+            awaitClose {
+                buyerReg.remove()
+                sellerReg.remove()
+            }
+        }
     }
 
     fun observeChatMessages(chatId: String): Flow<List<ShopChatMessage>> {

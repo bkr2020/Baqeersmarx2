@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -60,6 +61,23 @@ class CommerceViewModel(
 
     val sellers: StateFlow<List<ShopSeller>> = repo.observeSellers(isAdmin, profile.userId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val approvedSellers: StateFlow<List<ShopSeller>> = repo.observeApprovedSellers()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val mySeller: StateFlow<ShopSeller?> = repo.observeMySeller(profile.userId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val isApprovedSeller: StateFlow<Boolean> = mySeller
+        .map { it?.parsedStatus == SellerStatus.APPROVED }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val sellerOrders: StateFlow<List<ShopOrder>> = if (isAdmin) {
+        orders
+    } else {
+        repo.observeSellerOrders(profile.userId)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
 
     val tickets: StateFlow<List<ShopTicket>> = repo.observeTickets(isAdmin, profile.userId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -257,10 +275,10 @@ class CommerceViewModel(
             lowStockThreshold = lowStockThreshold,
             branchId = branchId,
             sellerUid = if (isAdmin) "BAQEER" else profile.userId,
-            sellerName = if (isAdmin) "Baqeer SmartX" else profile.displayName,
+            sellerName = if (isAdmin) "Baqeer SmartX" else (mySeller.value?.businessName?.ifBlank { profile.displayName } ?: profile.displayName),
             imageUrls = imageUrls,
             videoUrl = videoUrl,
-            featured = featured,
+            featured = if (isAdmin) featured else false,
             active = active
         )
     }
@@ -301,10 +319,27 @@ class CommerceViewModel(
             repo.updateOrderStatus(orderId, status, note, profile)
         }
 
-    fun applyAsSeller(businessName: String, phone: String, categoryFocus: String) =
-        runAction("Seller application submitted for Admin review.") {
-            repo.applyAsSeller(profile, businessName, phone, categoryFocus)
-        }
+    fun applyAsSeller(
+        businessName: String,
+        phone: String,
+        categoryFocus: String,
+        bankName: String = "",
+        accountName: String = "",
+        accountNumber: String = ""
+    ) = runAction("Seller application submitted for Admin review.") {
+        repo.applyAsSeller(profile, businessName, phone, categoryFocus, bankName, accountName, accountNumber)
+    }
+
+    fun updateSellerProfile(
+        businessName: String,
+        phone: String,
+        categoryFocus: String,
+        bankName: String,
+        accountName: String,
+        accountNumber: String
+    ) = runAction("Shop profile & bank details saved.") {
+        repo.updateSellerProfile(profile.userId, businessName, phone, categoryFocus, bankName, accountName, accountNumber)
+    }
 
     fun updateSellerStatus(sellerId: String, status: SellerStatus, commissionPercent: Long) =
         runAction("Seller set to ${status.label}.") {
