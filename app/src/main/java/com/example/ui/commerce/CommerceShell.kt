@@ -1,6 +1,10 @@
 package com.example.ui.commerce
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +25,7 @@ import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.PointOfSale
@@ -28,6 +33,9 @@ import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -52,6 +60,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -79,8 +88,10 @@ import com.example.viewmodel.CommerceViewModel
 fun CommerceShell(
     viewModel: CommerceViewModel,
     walletBalanceNgn: Long,
-    onExitMarket: () -> Unit
+    onExitMarket: () -> Unit,
+    onOpenVoucherData: () -> Unit = onExitMarket
 ) {
+    val context = LocalContext.current
     val isAdmin = viewModel.isAdmin
     var currentTab by remember { mutableStateOf(CommerceTab.SHOP) }
     var subScreen by remember { mutableStateOf(CommerceSubScreen.NONE) }
@@ -107,6 +118,8 @@ fun CommerceShell(
     val language by viewModel.language.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val feedback by viewModel.feedback.collectAsStateWithLifecycle()
+    val chatThreads by viewModel.chatThreads.collectAsStateWithLifecycle()
+    val activeChatThread by viewModel.activeChatThread.collectAsStateWithLifecycle()
     val lastReceipt by viewModel.lastReceiptOrder.collectAsStateWithLifecycle()
 
     val visibleTabs = remember(isAdmin) {
@@ -139,8 +152,9 @@ fun CommerceShell(
         unselectedTextColor = TextSecondary
     )
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(VoidNavy)) {
-        val useRail = maxWidth >= 600.dp
+    Box(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize().background(VoidNavy)) {
+            val useRail = maxWidth >= 600.dp
 
         Scaffold(
             containerColor = VoidNavy,
@@ -212,6 +226,12 @@ fun CommerceShell(
                             }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = onOpenVoucherData,
+                                modifier = Modifier.testTag("commerce_header_voucher_data_btn")
+                            ) {
+                                Icon(Icons.Outlined.Wifi, contentDescription = ShopStrings.buyVoucherData(language), tint = ChampagneGold)
+                            }
                             IconButton(onClick = viewModel::toggleLanguage, modifier = Modifier.testTag("commerce_lang_toggle")) {
                                 Icon(Icons.Outlined.Translate, contentDescription = "Switch English/Hausa", tint = TextSecondary)
                             }
@@ -243,6 +263,16 @@ fun CommerceShell(
                                 CommerceSubScreen.SELLERS -> SellersMarketplaceScreen(isAdmin, viewModel.profile, sellers, viewModel::applyAsSeller, viewModel::updateSellerStatus)
                                 CommerceSubScreen.BRANCHES -> BranchesAndDeliveriesScreen(false, branches, transfers, deliveries, isAdmin, viewModel::saveBranch, viewModel::updateDelivery)
                                 CommerceSubScreen.DELIVERIES -> BranchesAndDeliveriesScreen(true, branches, transfers, deliveries, isAdmin, viewModel::saveBranch, viewModel::updateDelivery)
+                                CommerceSubScreen.CHAT -> CommerceChatScreen(
+                                    profile = viewModel.profile,
+                                    isAdmin = isAdmin,
+                                    threads = chatThreads,
+                                    activeThread = activeChatThread,
+                                    observeMessages = viewModel::observeMessagesFor,
+                                    onSelectThread = viewModel::selectChatThread,
+                                    onStartGeneralChat = { viewModel.openChatForProduct(null) },
+                                    onSendMessage = viewModel::sendChatMessage
+                                )
                                 CommerceSubScreen.HIKIMA_AI -> HikimaAiScreen(
                                     isAdmin = isAdmin,
                                     language = language,
@@ -289,7 +319,13 @@ fun CommerceShell(
                                     onUpdateCartQty = { id, d -> viewModel.updateCartQty(id, d, false) },
                                     onToggleWishlist = viewModel::toggleWishlist,
                                     onCheckout = { viewModel.checkout(it, false) },
-                                    onFindCoupon = viewModel::findActiveCoupon
+                                    onFindCoupon = viewModel::findActiveCoupon,
+                                    onOpenVoucherData = onOpenVoucherData,
+                                    onChatSeller = { prod ->
+                                        viewModel.openChatForProduct(prod) {
+                                            subScreen = CommerceSubScreen.CHAT
+                                        }
+                                    }
                                 )
                                 CommerceTab.POS -> CommercePosScreen(
                                     profile = viewModel.profile,
@@ -335,10 +371,24 @@ fun CommerceShell(
                 }
             }
         }
+        }
+
+        // Global Draggable Circular "Hikima AI" Button (visible across all Market screens)
+        FloatingHikimaAiOverlay(
+            isAdmin = isAdmin,
+            language = language,
+            products = products,
+            orders = orders,
+            expenses = expenses,
+            debts = debts,
+            sellers = sellers,
+            imports = imports
+        )
     }
 
     // Instant Receipt Modal after Checkout / POS Sale
     lastReceipt?.let { order ->
+        var copied by remember(order.id) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = viewModel::clearReceipt,
             containerColor = SurfaceNavy,
@@ -349,6 +399,38 @@ fun CommerceShell(
                     Text("Customer: ${order.buyerName}", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
                     Text("Items: ${order.itemsSummary}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                     Text("Method: ${order.parsedPayment.label} • Status: ${order.parsedStatus.label}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    if (order.transferTrackingId.isNotBlank()) {
+                        Surface(
+                            color = GoldContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, RoyalGold.copy(alpha = 0.7f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("TRANSFER REFERENCE ID", style = MaterialTheme.typography.labelSmall, color = ChampagneGold)
+                                    Text(order.transferTrackingId, fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, color = TextPrimary)
+                                    if (copied) Text("Copied!", style = MaterialTheme.typography.labelSmall, color = SuccessEmerald)
+                                }
+                                IconButton(onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("Transfer Reference", order.transferTrackingId))
+                                    copied = true
+                                }) {
+                                    Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy Tracking ID", tint = ChampagneGold)
+                                }
+                            }
+                        }
+                        Text(
+                            text = ShopStrings.transferRefNotice(language, order.transferTrackingId),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ChampagneGold
+                        )
+                    }
                     SummaryLine("Subtotal", formatNgn(order.subtotalNgn))
                     if (order.discountNgn > 0L) SummaryLine("Discount", "-${formatNgn(order.discountNgn)}", SuccessEmerald)
                     if (order.deliveryFeeNgn > 0L) SummaryLine("Delivery", formatNgn(order.deliveryFeeNgn))

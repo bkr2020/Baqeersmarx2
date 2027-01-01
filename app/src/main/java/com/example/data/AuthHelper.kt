@@ -3,6 +3,7 @@ package com.example.data
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.net.Uri
 import android.util.Log
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseNetworkException
@@ -138,6 +139,75 @@ fun sendPasswordReset(
             throw e
         } catch (e: Exception) {
             Log.e("Auth", "Password reset failed", e)
+            onError(friendlyAuthError(e, isPasswordReset = true))
+        }
+    }
+}
+
+fun extractOobCode(rawInput: String): String? {
+    val trimmed = rawInput.trim()
+    if (trimmed.isEmpty()) return null
+    val fromUri = try {
+        val uri = Uri.parse(trimmed)
+        uri.getQueryParameter("oobCode")
+            ?: uri.getQueryParameter("link")?.let { nested ->
+                Uri.parse(nested).getQueryParameter("oobCode")
+            }
+    } catch (_: Exception) {
+        null
+    }
+    if (!fromUri.isNullOrBlank()) return fromUri.trim()
+
+    val regexMatch = Regex("""(?:^|[?&])oobCode=([^&#\s]+)""").find(trimmed)?.groupValues?.getOrNull(1)
+    if (!regexMatch.isNullOrBlank()) {
+        return try {
+            Uri.decode(regexMatch).trim()
+        } catch (_: Exception) {
+            regexMatch.trim()
+        }
+    }
+
+    // If user pasted the bare action code directly (no spaces/URL scheme)
+    if (!trimmed.contains(" ") && !trimmed.contains("://") && trimmed.length >= 16) {
+        return trimmed
+    }
+    return null
+}
+
+fun confirmPasswordResetWithLink(
+    rawLinkOrCode: String,
+    newPassword: String,
+    scope: CoroutineScope,
+    onSuccess: () -> Unit,
+    onError: (String) -> Unit
+) {
+    val oobCode = extractOobCode(rawLinkOrCode)
+    if (oobCode.isNullOrBlank()) {
+        onError("Could not find a valid reset code in that link. Long-press the button/link in your newest Gmail email → Copy URL, then paste it here.")
+        return
+    }
+    scope.launch {
+        try {
+            Firebase.auth.confirmPasswordReset(oobCode, newPassword).await()
+            onSuccess()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseAuthException) {
+            Log.e("Auth", "confirmPasswordReset failed: ${e.errorCode}", e)
+            val msg = when (e.errorCode) {
+                "ERROR_EXPIRED_ACTION_CODE" ->
+                    "This reset link has expired (links last 1 hour, and requesting a new email cancels older ones). Delete old emails, request ONLY 1 new link, and paste it immediately."
+                "ERROR_INVALID_ACTION_CODE" ->
+                    "This link was already used or cancelled by a newer reset request. Delete old reset emails, request ONLY 1 new link, and paste the newest URL here without opening it in a browser first."
+                "ERROR_USER_DISABLED" ->
+                    "This account has been disabled in Firebase Console."
+                "ERROR_WEAK_PASSWORD" ->
+                    "Password is too weak. Use at least 6 characters (8+ recommended)."
+                else -> friendlyAuthError(e, isPasswordReset = true)
+            }
+            onError(msg)
+        } catch (e: Exception) {
+            Log.e("Auth", "confirmPasswordReset failed", e)
             onError(friendlyAuthError(e, isPasswordReset = true))
         }
     }

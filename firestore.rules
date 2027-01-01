@@ -599,6 +599,8 @@ service cloud.firestore {
              data.sellerUid is string && data.sellerUid.size() >= 1 && data.sellerUid.size() <= 128 &&
              data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 80 &&
              (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 400)) &&
+             (!('imageUrls' in data) || (data.imageUrls is list && data.imageUrls.size() <= 5)) &&
+             (!('videoUrl' in data) || (data.videoUrl is string && data.videoUrl.size() <= 600)) &&
              data.featured is bool &&
              data.active is bool &&
              isValidTimestamp(data.createdAt) &&
@@ -621,6 +623,7 @@ service cloud.firestore {
              data.totalCostNgn is int && data.totalCostNgn >= 0 &&
              (!('couponCode' in data) || (data.couponCode is string && data.couponCode.size() <= 40)) &&
              data.paymentMethod in ['WALLET', 'BANK_TRANSFER', 'CASH', 'POS_CARD', 'COD'] &&
+             (!('transferTrackingId' in data) || (data.transferTrackingId is string && data.transferTrackingId.size() <= 40)) &&
              data.branchId is string && data.branchId.size() >= 1 && data.branchId.size() <= 64 &&
              data.status in ['PENDING', 'PAID', 'PROCESSING', 'DISPATCHED', 'DELIVERED', 'CANCELLED', 'REFUNDED'] &&
              (!('timelineNote' in data) || (data.timelineNote is string && data.timelineNote.size() <= 300)) &&
@@ -916,8 +919,64 @@ service cloud.firestore {
                                isValidId(settingId) &&
                                incoming().businessName is string && incoming().businessName.size() >= 2 && incoming().businessName.size() <= 100 &&
                                incoming().defaultLanguage in ['EN', 'HA'] &&
+                               (!('bankName' in incoming()) || (incoming().bankName is string && incoming().bankName.size() <= 80)) &&
+                               (!('accountName' in incoming()) || (incoming().accountName is string && incoming().accountName.size() <= 100)) &&
+                               (!('accountNumber' in incoming()) || (incoming().accountNumber is string && incoming().accountNumber.size() <= 20)) &&
                                isValidTimestamp(incoming().updatedAt);
       allow delete: if false;
+    }
+
+    // --- 26. DIRECT BUYER <-> SELLER / ADMIN CHAT ---
+    match /shop_chats/{chatId} {
+      function isChatParticipant(data) {
+        return isAdmin() || data.buyerUid == request.auth.uid || data.sellerUid == request.auth.uid;
+      }
+
+      allow get: if isSignedIn() && isValidId(chatId) && isChatParticipant(existing());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.buyerUid == request.auth.uid) || (isSignedIn() && resource.data.sellerUid == request.auth.uid);
+
+      allow create: if hasActiveUserDoc() &&
+                       isValidId(chatId) &&
+                       incoming().buyerUid == request.auth.uid &&
+                       incoming().buyerName is string && incoming().buyerName.size() >= 1 && incoming().buyerName.size() <= 80 &&
+                       incoming().sellerUid is string && incoming().sellerUid.size() >= 1 && incoming().sellerUid.size() <= 128 &&
+                       incoming().sellerName is string && incoming().sellerName.size() >= 1 && incoming().sellerName.size() <= 80 &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow update: if hasActiveUserDoc() &&
+                       isValidId(chatId) &&
+                       isChatParticipant(existing()) &&
+                       incoming().buyerUid == existing().buyerUid &&
+                       incoming().sellerUid == existing().sellerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().lastMessage is string && incoming().lastMessage.size() <= 160 &&
+                       incoming().lastSenderUid == request.auth.uid &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastSenderUid', 'updatedAt']) &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow delete: if false;
+
+      match /messages/{msgId} {
+        function parentChat() {
+          return get(/databases/$(database)/documents/shop_chats/$(chatId)).data;
+        }
+
+        allow get, list: if isSignedIn() && isValidId(chatId) && (
+          isAdmin() || parentChat().buyerUid == request.auth.uid || parentChat().sellerUid == request.auth.uid
+        );
+
+        allow create: if hasActiveUserDoc() &&
+                         isValidId(chatId) &&
+                         isValidId(msgId) &&
+                         incoming().senderUid == request.auth.uid &&
+                         incoming().senderName is string && incoming().senderName.size() >= 1 && incoming().senderName.size() <= 80 &&
+                         incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 800 &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         (isAdmin() || parentChat().buyerUid == request.auth.uid || parentChat().sellerUid == request.auth.uid);
+
+        allow update, delete: if false;
+      }
     }
   }
 }

@@ -54,6 +54,19 @@ object ShopStrings {
     fun wishList(lang: ShopLanguage) = if (lang == ShopLanguage.HAUSA) "Abubuwan da na so" else "Wishlist"
     fun sellerApp(lang: ShopLanguage) = if (lang == ShopLanguage.HAUSA) "Kasance Mai Siyarwa" else "Sell on SmartX"
     fun support(lang: ShopLanguage) = if (lang == ShopLanguage.HAUSA) "Taimako" else "Support"
+    fun buyVoucherData(lang: ShopLanguage) = if (lang == ShopLanguage.HAUSA) "Sayi Bocha / Data" else "Voucher & Data"
+    fun chatSeller(lang: ShopLanguage) = if (lang == ShopLanguage.HAUSA) "Yi Chat da Mai Kaya" else "Chat Seller"
+    fun transferRefNotice(lang: ShopLanguage, trackingId: String) = if (lang == ShopLanguage.HAUSA) {
+        "MUHIMMI: Saka wannan Tracking ID ($trackingId) a cikin Reference/Narration yayin tura kudin banki domin shaida ce ta biyanka."
+    } else {
+        "IMPORTANT: Enter this Tracking ID ($trackingId) in your bank transfer Reference/Narration so we can confirm your payment immediately."
+    }
+}
+
+fun generateTransferTrackingId(): String {
+    val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    val suffix = (1..6).map { chars.random() }.joinToString("")
+    return "BSX-TRK-$suffix"
 }
 
 // ---- Categories ----
@@ -227,12 +240,21 @@ data class ShopProduct(
     val sellerUid: String = "BAQEER",
     val sellerName: String = "Baqeer SmartX",
     val imageUrl: String = "",
+    val imageUrls: List<String> = emptyList(),
+    val videoUrl: String = "",
     val featured: Boolean = false,
     val active: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val parsedCategory: ProductCategory get() = ProductCategory.fromKey(category)
+    val allImages: List<String>
+        get() = buildList {
+            imageUrls.filter { it.isNotBlank() }.forEach { add(it) }
+            if (isEmpty() && imageUrl.isNotBlank()) add(imageUrl)
+        }.take(5)
+    val primaryImage: String get() = allImages.firstOrNull().orEmpty()
+    val hasVideo: Boolean get() = videoUrl.isNotBlank()
     val effectivePriceNgn: Long
         get() = if (discountPriceNgn > 0L && discountPriceNgn < retailPriceNgn) discountPriceNgn else retailPriceNgn
     val isLowStock: Boolean get() = stockQty in 1..lowStockThreshold
@@ -267,6 +289,7 @@ data class ShopOrder(
     val totalCostNgn: Long = 0L,
     val couponCode: String = "",
     val paymentMethod: String = ShopPaymentMethod.WALLET.name,
+    val transferTrackingId: String = "",
     val branchId: String = "MAIN",
     val status: String = ShopOrderStatus.PENDING.name,
     val timelineNote: String = "",
@@ -296,6 +319,9 @@ data class ShopSeller(
     val totalSalesNgn: Long = 0L,
     val pendingPayoutNgn: Long = 0L,
     val paidOutNgn: Long = 0L,
+    val bankName: String = "",
+    val accountName: String = "",
+    val accountNumber: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -558,8 +584,40 @@ data class ShopSettings(
     val supportPhone: String = "",
     val storeAddress: String = "Kano, Nigeria",
     val defaultDeliveryFeeNgn: Long = 1500L,
+    val bankName: String = "",
+    val accountName: String = "",
+    val accountNumber: String = "",
     val receiptFooter: String = "Thank you for shopping with Baqeer SmartX!",
     @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val hasBankAccount: Boolean
+        get() = bankName.isNotBlank() && accountNumber.isNotBlank()
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ShopChatThread(
+    @DocumentId val id: String = "",
+    val productId: String = "",
+    val productName: String = "",
+    val buyerUid: String = "",
+    val buyerName: String = "",
+    val sellerUid: String = "BAQEER",
+    val sellerName: String = "Baqeer SmartX",
+    val lastMessage: String = "",
+    val lastSenderUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ShopChatMessage(
+    @DocumentId val id: String = "",
+    val senderUid: String = "",
+    val senderName: String = "",
+    val text: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
 )
 
 // Navigation destinations inside the Commerce Ecosystem side module
@@ -581,6 +639,7 @@ enum class CommerceSubScreen {
     DELIVERIES,
     CRM,
     SUPPORT,
+    CHAT,
     PROMOTIONS,
     SETTINGS,
     OWNER_CONTROL,
@@ -599,5 +658,6 @@ data class CheckoutPayload(
     val manualDiscountNgn: Long = 0L,
     val deliveryFeeNgn: Long = 0L,
     val branchId: String = "MAIN",
-    val note: String = ""
+    val note: String = "",
+    val transferTrackingId: String = ""
 )

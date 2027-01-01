@@ -38,6 +38,8 @@ class CommerceRepository(private val db: FirebaseFirestore) {
         const val COL_IMPORTS = "shop_imports"
         const val COL_PROMOTIONS = "shop_promotions"
         const val COL_SETTINGS = "shop_settings"
+        const val COL_CHATS = "shop_chats"
+        const val COL_CHAT_MESSAGES = "messages"
         const val COL_WALLETS = "wallets"
         const val COL_WALLET_TX = "wallet_transactions"
         const val COL_NOTIFICATIONS = "notifications"
@@ -196,6 +198,8 @@ class CommerceRepository(private val db: FirebaseFirestore) {
         branchId: String,
         sellerUid: String,
         sellerName: String,
+        imageUrls: List<String>,
+        videoUrl: String,
         featured: Boolean,
         active: Boolean
     ): Result<String> = safeCall(
@@ -206,6 +210,10 @@ class CommerceRepository(private val db: FirebaseFirestore) {
         val id = if (existingId.isNullOrBlank()) newDocId("prd") else existingId
         val ref = db.collection(COL_PRODUCTS).document(id)
         val now = FieldValue.serverTimestamp()
+        val cleanImages = imageUrls.map { it.trim() }.filter { it.isNotBlank() }.take(5)
+        val coverUrl = cleanImages.firstOrNull().orEmpty().take(400).let {
+            if (it.startsWith("data:image")) "" else it
+        }
         val data = hashMapOf<String, Any?>(
             "sku" to sku.trim().uppercase(Locale.US).take(40).ifBlank { "SKU-${id.takeLast(6).uppercase(Locale.US)}" },
             "name" to name.trim().take(100),
@@ -221,6 +229,9 @@ class CommerceRepository(private val db: FirebaseFirestore) {
             "branchId" to branchId.trim().take(64).ifBlank { "MAIN" },
             "sellerUid" to sellerUid.trim().take(128).ifBlank { "BAQEER" },
             "sellerName" to sellerName.trim().take(80).ifBlank { "Baqeer SmartX" },
+            "imageUrl" to coverUrl,
+            "imageUrls" to cleanImages,
+            "videoUrl" to videoUrl.trim().take(600),
             "featured" to featured,
             "active" to active,
             "updatedAt" to now
@@ -373,6 +384,9 @@ class CommerceRepository(private val db: FirebaseFirestore) {
                 "totalCostNgn" to totalCost,
                 "couponCode" to payload.couponCode.trim().uppercase(Locale.US).take(40),
                 "paymentMethod" to payload.paymentMethod.name,
+                "transferTrackingId" to if (payload.paymentMethod == ShopPaymentMethod.BANK_TRANSFER) {
+                    payload.transferTrackingId.trim().uppercase(Locale.US).take(40).ifBlank { generateTransferTrackingId() }
+                } else "",
                 "branchId" to payload.branchId.ifBlank { "MAIN" },
                 "status" to initialStatus.name,
                 "timelineNote" to payload.note.ifBlank { "Order placed via ${payload.channel.label}" }.take(300),
@@ -511,6 +525,9 @@ class CommerceRepository(private val db: FirebaseFirestore) {
             totalCostNgn = totalCost,
             couponCode = payload.couponCode,
             paymentMethod = payload.paymentMethod.name,
+            transferTrackingId = if (payload.paymentMethod == ShopPaymentMethod.BANK_TRANSFER) {
+                payload.transferTrackingId.trim().uppercase(Locale.US).take(40)
+            } else "",
             branchId = payload.branchId,
             status = initialStatus.name,
             timelineNote = payload.note
@@ -939,6 +956,9 @@ class CommerceRepository(private val db: FirebaseFirestore) {
                     "supportPhone" to settings.supportPhone.trim().take(30),
                     "storeAddress" to settings.storeAddress.trim().take(200),
                     "defaultDeliveryFeeNgn" to settings.defaultDeliveryFeeNgn.coerceAtLeast(0L),
+                    "bankName" to settings.bankName.trim().take(80),
+                    "accountName" to settings.accountName.trim().take(100),
+                    "accountNumber" to settings.accountNumber.filter(Char::isDigit).take(20),
                     "receiptFooter" to settings.receiptFooter.trim().take(200),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -952,4 +972,96 @@ class CommerceRepository(private val db: FirebaseFirestore) {
                 mapOf("notes" to note.trim().take(400), "updatedAt" to FieldValue.serverTimestamp())
             ).await()
         }
+
+    // ---- Direct Buyer <-> Seller/Admin Chat ----
+
+    fun observeChatThreads(isAdmin: Boolean, uid: String): Flow<List<ShopChatThread>> {
+        val q = if (isAdmin) {
+            db.collection(COL_CHATS)
+        } else {
+            db.collection(COL_CHATS).whereEqualTo("buyerUid", uid)
+        }
+        return observeQuery(q, COL_CHATS)
+    }
+
+    fun observeChatMessages(chatId: String): Flow<List<ShopChatMessage>> {
+        if (chatId.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
+        return observeQuery(
+            db.collection(COL_CHATS).document(chatId).collection(COL_CHAT_MESSAGES)
+                .orderBy("createdAt", Query.Direction.ASCENDING),
+            "$COL_CHATS/$chatId/$COL_CHAT_MESSAGES"
+        )
+    }
+
+    suspend fun startOrGetChatThread(
+        buyer: UserProfile,
+        product: ShopProduct?
+    ): Result<ShopChatThread> = safeCall(OperationType.WRITE, COL_CHATS) {
+        val uid = requireUserId()
+        val sellerUid = product?.sellerUid?.takeIf { it.isNotBlank() } ?: "BAQEER"
+        val sellerName = product?.sellerName?.takeIf { it.isNotBlank() } ?: "Baqeer SmartX"
+        val prodId = product?.id?.takeIf { it.isNotBlank() } ?: "general"
+        val threadId = "cht_${uid.take(12)}_${prodId.take(16)}".replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        val ref = db.collection(COL_CHATS).document(threadId)
+        val snap = ref.get().await()
+        if (snap.exists()) {
+            val existing = snap.toObject(ShopChatThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            if (existing != null) return@safeCall existing
+        }
+        val now = FieldValue.serverTimestamp()
+        val data = mapOf(
+            "productId" to prodId.take(128),
+            "productName" to (product?.name ?: "General Inquiry").take(100),
+            "buyerUid" to uid,
+            "buyerName" to buyer.displayName.take(80),
+            "sellerUid" to sellerUid.take(128),
+            "sellerName" to sellerName.take(80),
+            "lastMessage" to "",
+            "lastSenderUid" to uid,
+            "createdAt" to now,
+            "updatedAt" to now
+        )
+        ref.set(data).await()
+        ShopChatThread(
+            id = threadId,
+            productId = prodId,
+            productName = product?.name ?: "General Inquiry",
+            buyerUid = uid,
+            buyerName = buyer.displayName,
+            sellerUid = sellerUid,
+            sellerName = sellerName
+        )
+    }
+
+    suspend fun sendChatMessage(
+        chatId: String,
+        sender: UserProfile,
+        text: String
+    ): Result<Unit> = safeCall(OperationType.CREATE, "$COL_CHATS/$chatId/$COL_CHAT_MESSAGES") {
+        val uid = requireUserId()
+        val clean = text.trim().take(800)
+        if (clean.isEmpty()) throw IllegalArgumentException("Message cannot be empty.")
+        val now = FieldValue.serverTimestamp()
+        val threadRef = db.collection(COL_CHATS).document(chatId)
+        val msgRef = threadRef.collection(COL_CHAT_MESSAGES).document(newDocId("msg"))
+        val batch = db.batch()
+        batch.set(
+            msgRef,
+            mapOf(
+                "senderUid" to uid,
+                "senderName" to sender.displayName.take(80),
+                "text" to clean,
+                "createdAt" to now
+            )
+        )
+        batch.update(
+            threadRef,
+            mapOf(
+                "lastMessage" to clean.take(160),
+                "lastSenderUid" to uid,
+                "updatedAt" to now
+            )
+        )
+        batch.commit().await()
+    }
 }

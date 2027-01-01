@@ -42,7 +42,6 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Wifi
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -87,7 +86,6 @@ import com.example.R
 import com.example.data.AppNotification
 import com.example.data.UserProfile
 import com.example.data.registerWithEmail
-import com.example.data.sendPasswordReset
 import com.example.data.signInWithEmail
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.VaultCard
@@ -125,9 +123,6 @@ fun AuthScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
     var showForgotDialog by remember { mutableStateOf(false) }
-    var resetEmail by remember { mutableStateOf("") }
-    var resetError by remember { mutableStateOf<String?>(null) }
-    var isSendingReset by remember { mutableStateOf(false) }
 
     val submitAuth: () -> Unit = {
         errorMessage = null
@@ -418,8 +413,6 @@ fun AuthScreen(
                                 onClick = {
                                     errorMessage = null
                                     infoMessage = null
-                                    resetEmail = email.trim()
-                                    resetError = null
                                     showForgotDialog = true
                                 },
                                 enabled = !isLoading,
@@ -528,96 +521,17 @@ fun AuthScreen(
     }
 
     if (showForgotDialog) {
-        AlertDialog(
-            onDismissRequest = { if (!isSendingReset) showForgotDialog = false },
-            containerColor = SurfaceNavy,
-            title = {
-                Text(
-                    text = stringResource(R.string.forgot_password),
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Enter your Gmail address to receive a password reset link. Note: if you originally signed in with Google, Email/Password must be enabled in Firebase Console → Authentication → Sign-in method first.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-                    OutlinedTextField(
-                        value = resetEmail,
-                        onValueChange = { resetEmail = it.take(160); resetError = null },
-                        label = { Text("Email (Gmail)") },
-                        leadingIcon = { Icon(Icons.Outlined.Email, contentDescription = null) },
-                        singleLine = true,
-                        enabled = !isSendingReset,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Email,
-                            imeAction = ImeAction.Done
-                        ),
-                        colors = fieldColors,
-                        modifier = Modifier.fillMaxWidth().testTag("forgot_password_email_input")
-                    )
-                    resetError?.let { msg ->
-                        Text(
-                            text = msg,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = ErrorCrimson
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val clean = resetEmail.trim().lowercase()
-                        if (!Patterns.EMAIL_ADDRESS.matcher(clean).matches()) {
-                            resetError = "Please enter a valid email address (e.g. yourname@gmail.com)."
-                        } else {
-                            isSendingReset = true
-                            resetError = null
-                            sendPasswordReset(
-                                email = clean,
-                                scope = scope,
-                                onSent = {
-                                    isSendingReset = false
-                                    email = clean
-                                    showForgotDialog = false
-                                    infoMessage = "Password reset link sent to $clean. Check your inbox and spam folder. If no email arrives and you used Google Sign-In before, verify Email/Password is enabled in Firebase Console."
-                                },
-                                onError = { msg ->
-                                    isSendingReset = false
-                                    resetError = msg
-                                }
-                            )
-                        }
-                    },
-                    enabled = !isSendingReset,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = RoyalGold,
-                        contentColor = OnGold
-                    ),
-                    modifier = Modifier.testTag("forgot_password_send_button")
-                ) {
-                    if (isSendingReset) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            color = OnGold,
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Text("Send Reset Link", fontWeight = FontWeight.Bold)
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showForgotDialog = false },
-                    enabled = !isSendingReset
-                ) {
-                    Text("Cancel", color = TextSecondary)
-                }
+        ForgotPasswordDialog(
+            initialEmail = email,
+            scope = scope,
+            fieldColors = fieldColors,
+            onDismiss = { showForgotDialog = false },
+            onResetSuccess = { updatedEmail, msg ->
+                if (updatedEmail.isNotBlank()) email = updatedEmail
+                password = ""
+                errorMessage = null
+                infoMessage = msg
+                showForgotDialog = false
             }
         )
     }

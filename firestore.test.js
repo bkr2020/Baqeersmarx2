@@ -1076,5 +1076,129 @@ test("Commerce Ecosystem: storefront checkout, RBAC isolation, debts, sellers, j
   );
 });
 
+test("Multi-photo/video products, transferTrackingId orders, and buyer-seller direct chat RBAC", async () => {
+  await seedBaseFixtures();
+  const agentA = testEnv.authenticatedContext(AGENT_A_UID).firestore();
+  const agentB = testEnv.authenticatedContext(AGENT_B_UID).firestore();
+  const admin = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const t = pastDate(8000);
 
+  // Admin can save product with up to 5 photos + videoUrl
+  const baseProduct = {
+    sku: "SET-001",
+    name: "Royal Gold Necklace Set",
+    description: "5 photos + video showcase",
+    category: "NECKLACES",
+    variantLabel: "18K Gold",
+    costPriceNgn: 20000,
+    wholesalePriceNgn: 28000,
+    retailPriceNgn: 35000,
+    discountPriceNgn: 0,
+    stockQty: 5,
+    lowStockThreshold: 2,
+    branchId: "MAIN",
+    sellerUid: "BAQEER",
+    sellerName: "Baqeer SmartX",
+    imageUrls: ["https://img/1.jpg", "https://img/2.jpg", "https://img/3.jpg", "https://img/4.jpg", "https://img/5.jpg"],
+    videoUrl: "https://video/showcase.mp4",
+    featured: true,
+    active: true,
+    createdAt: t,
+    updatedAt: t,
+  };
+  await assertSucceeds(admin.collection("shop_products").doc("prd_media_ok").set(baseProduct));
 
+  // More than 5 photos must be rejected
+  await assertFails(
+    admin.collection("shop_products").doc("prd_media_too_many").set({
+      ...baseProduct,
+      sku: "SET-002",
+      imageUrls: ["1", "2", "3", "4", "5", "6"],
+    })
+  );
+
+  // Buyer can place BANK_TRANSFER order with transferTrackingId
+  await assertSucceeds(
+    agentA.collection("shop_orders").doc("ord_trk_1").set({
+      orderNumber: "BSX-270101-TRK01",
+      channel: "STOREFRONT",
+      buyerUid: AGENT_A_UID,
+      buyerName: "Agent Alpha",
+      buyerPhone: "08031234567",
+      deliveryAddress: "Kano",
+      itemsSummary: "1x Royal Gold Necklace Set",
+      itemCount: 1,
+      subtotalNgn: 35000,
+      discountNgn: 0,
+      deliveryFeeNgn: 1500,
+      totalNgn: 36500,
+      totalCostNgn: 20000,
+      couponCode: "",
+      paymentMethod: "BANK_TRANSFER",
+      transferTrackingId: "BSX-TRK-9K4M2P",
+      branchId: "MAIN",
+      status: "PENDING",
+      timelineNote: "Awaiting bank transfer confirmation",
+      sellerCommissionNgn: 0,
+      handledByUid: AGENT_A_UID,
+      handledByName: "Agent Alpha",
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // Direct Buyer-Seller Chat Thread RBAC
+  await assertSucceeds(
+    agentA.collection("shop_chats").doc("chat_a_1").set({
+      buyerUid: AGENT_A_UID,
+      buyerName: "Agent Alpha",
+      sellerUid: "BAQEER",
+      sellerName: "Baqeer SmartX",
+      productId: "prd_media_ok",
+      productName: "Royal Gold Necklace Set",
+      lastMessage: "",
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // Cross-user (Agent B) cannot read or message Agent A's thread
+  await assertFails(agentB.collection("shop_chats").doc("chat_a_1").get());
+  await assertFails(
+    agentB.collection("shop_chats").doc("chat_a_1").collection("messages").doc("m_bad").set({
+      senderUid: AGENT_B_UID,
+      senderName: "Agent Beta",
+      text: "Snooping",
+      createdAt: t,
+    })
+  );
+
+  // Buyer sends message & Admin replies
+  await assertSucceeds(
+    agentA.collection("shop_chats").doc("chat_a_1").collection("messages").doc("m_1").set({
+      senderUid: AGENT_A_UID,
+      senderName: "Agent Alpha",
+      text: "Is the necklace still available?",
+      createdAt: t,
+    })
+  );
+  await assertSucceeds(admin.collection("shop_chats").doc("chat_a_1").get());
+  await assertSucceeds(
+    admin.collection("shop_chats").doc("chat_a_1").collection("messages").doc("m_2").set({
+      senderUid: ADMIN_UID,
+      senderName: "Ops Admin",
+      text: "Yes! Ready for dispatch today.",
+      createdAt: pastDate(4000),
+    })
+  );
+
+  // Messages are immutable (no update / delete)
+  await assertFails(
+    agentA.collection("shop_chats").doc("chat_a_1").collection("messages").doc("m_1").update({
+      text: "Tampered",
+    })
+  );
+  await assertFails(
+    admin.collection("shop_chats").doc("chat_a_1").collection("messages").doc("m_1").delete()
+  );
+});

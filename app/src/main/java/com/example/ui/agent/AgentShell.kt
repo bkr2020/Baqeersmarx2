@@ -57,6 +57,7 @@ import com.example.data.UserProfile
 import com.example.data.commerce.CommerceRepository
 import com.example.ui.auth.NotificationsSheet
 import com.example.ui.commerce.CommerceShell
+import com.example.ui.commerce.FloatingHikimaAiOverlay
 import com.example.ui.components.FeedbackBanner
 import com.example.ui.components.SmartXHeaderBar
 import com.example.ui.data.DataStoreScreen
@@ -122,7 +123,11 @@ fun AgentShell(
         CommerceShell(
             viewModel = commerceVm,
             walletBalanceNgn = myWallet?.balanceNgn ?: 0L,
-            onExitMarket = { showCommerce = false }
+            onExitMarket = { showCommerce = false },
+            onOpenVoucherData = {
+                showCommerce = false
+                currentTab = AgentTab.DATA
+            }
         )
         return
     }
@@ -131,11 +136,12 @@ fun AgentShell(
         BackHandler { currentTab = AgentTab.DASHBOARD }
     }
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(VoidNavy)
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(VoidNavy)
+        ) {
         val useRail = maxWidth >= 600.dp
 
         val navColors = NavigationBarItemDefaults.colors(
@@ -288,6 +294,10 @@ fun AgentShell(
                 }
             }
         }
+        }
+
+        // Global Draggable Circular "Hikima AI" Button across all Agent screens
+        FloatingHikimaAiOverlay(isAdmin = false)
     }
 
     if (showNotifications) {

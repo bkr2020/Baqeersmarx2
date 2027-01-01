@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FlightTakeoff
@@ -138,9 +139,10 @@ fun CommerceHubMenuScreen(
             HubModuleItem(CommerceSubScreen.CRM, "CRM & Customers", "Customer LTV, VIP segments & notes", Icons.Outlined.Group, adminOnly = true),
             HubModuleItem(CommerceSubScreen.PROMOTIONS, "Promotions & Coupons", "Discounts & flash sales", Icons.Outlined.LocalOffer, adminOnly = true),
             HubModuleItem(CommerceSubScreen.WISHLIST, "Saved Wishlist", "Items saved for later", Icons.Outlined.FavoriteBorder),
+            HubModuleItem(CommerceSubScreen.CHAT, "Direct Messages / Chat", "Real-time buyer & seller messaging", Icons.Outlined.ChatBubbleOutline),
             HubModuleItem(CommerceSubScreen.SUPPORT, "Support Messages", "Open inquiries & threaded replies", Icons.Outlined.SupportAgent),
             HubModuleItem(CommerceSubScreen.HIKIMA_AI, "HIKIMA AI Assistant", "Live Gemini business coach (English & Hausa)", Icons.Outlined.AutoAwesome),
-            HubModuleItem(CommerceSubScreen.SETTINGS, "Ecosystem Settings", "Business profile, delivery fee & EN/HA language", Icons.Outlined.Settings, adminOnly = true)
+            HubModuleItem(CommerceSubScreen.SETTINGS, "Ecosystem Settings", "Bank transfer account, delivery fee & EN/HA language", Icons.Outlined.Settings, adminOnly = true)
         ).filter { !it.adminOnly || isAdmin }
     }
 
@@ -712,6 +714,9 @@ fun CrmSupportPromosSettingsView(
             var bizName by remember(settings) { mutableStateOf(settings.businessName) }
             var phone by remember(settings) { mutableStateOf(settings.supportPhone) }
             var address by remember(settings) { mutableStateOf(settings.storeAddress) }
+            var bankName by remember(settings) { mutableStateOf(settings.bankName) }
+            var accountName by remember(settings) { mutableStateOf(settings.accountName) }
+            var accountNumber by remember(settings) { mutableStateOf(settings.accountNumber) }
             var feeText by remember(settings) { mutableStateOf(settings.defaultDeliveryFeeNgn.toString()) }
             var footer by remember(settings) { mutableStateOf(settings.receiptFooter) }
 
@@ -724,6 +729,18 @@ fun CrmSupportPromosSettingsView(
                                 Text(language.label, color = ChampagneGold)
                             }
                         }
+                    }
+                }
+                item {
+                    VaultCard(highlightGold = true) {
+                        Text("Bank Transfer Account Details", style = MaterialTheme.typography.titleMedium, color = ChampagneGold)
+                        Text("Shown to buyers when they select Transfer at checkout alongside their Tracking ID.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(value = bankName, onValueChange = { bankName = it.take(60) }, label = { Text("Bank Name (e.g. Moniepoint / GTBank / OPay)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(value = accountNumber, onValueChange = { accountNumber = it.filter(Char::isDigit).take(15) }, label = { Text("Account Number") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(value = accountName, onValueChange = { accountName = it.take(80) }, label = { Text("Account Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
                 }
                 item {
@@ -745,6 +762,9 @@ fun CrmSupportPromosSettingsView(
                                         businessName = bizName,
                                         supportPhone = phone,
                                         storeAddress = address,
+                                        bankName = bankName.trim(),
+                                        accountName = accountName.trim(),
+                                        accountNumber = accountNumber.trim(),
                                         defaultDeliveryFeeNgn = feeText.toLongOrNull() ?: 1500L,
                                         defaultLanguage = language.code,
                                         receiptFooter = footer
@@ -756,6 +776,7 @@ fun CrmSupportPromosSettingsView(
                         ) { Text("Save Settings", fontWeight = FontWeight.Bold) }
                     }
                 }
+                item { Spacer(Modifier.height(80.dp)) }
             }
         }
 

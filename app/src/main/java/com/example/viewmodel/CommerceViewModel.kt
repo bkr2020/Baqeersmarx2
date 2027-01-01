@@ -14,6 +14,8 @@ import com.example.data.commerce.JournalEntry
 import com.example.data.commerce.ProductCategory
 import com.example.data.commerce.SellerStatus
 import com.example.data.commerce.ShopBranch
+import com.example.data.commerce.ShopChatMessage
+import com.example.data.commerce.ShopChatThread
 import com.example.data.commerce.ShopCustomer
 import com.example.data.commerce.ShopDebt
 import com.example.data.commerce.ShopDebtPayment
@@ -102,6 +104,14 @@ class CommerceViewModel(
     val imports: StateFlow<List<ChinaImportShipment>> = if (isAdmin) {
         repo.observeImports().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     } else MutableStateFlow(emptyList())
+
+    val chatThreads: StateFlow<List<ShopChatThread>> = repo.observeChatThreads(isAdmin, profile.userId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _activeChatThread = MutableStateFlow<ShopChatThread?>(null)
+    val activeChatThread: StateFlow<ShopChatThread?> = _activeChatThread.asStateFlow()
+
+    fun observeMessagesFor(chatId: String) = repo.observeChatMessages(chatId)
 
     // Local interactive shopping & POS state
     private val _cart = MutableStateFlow<List<CartItem>>(emptyList())
@@ -227,6 +237,8 @@ class CommerceViewModel(
         stockQty: Long,
         lowStockThreshold: Long,
         branchId: String,
+        imageUrls: List<String>,
+        videoUrl: String,
         featured: Boolean,
         active: Boolean
     ) = runAction(if (existingId == null) "Product added to inventory." else "Product updated.") {
@@ -246,9 +258,38 @@ class CommerceViewModel(
             branchId = branchId,
             sellerUid = if (isAdmin) "BAQEER" else profile.userId,
             sellerName = if (isAdmin) "Baqeer SmartX" else profile.displayName,
+            imageUrls = imageUrls,
+            videoUrl = videoUrl,
             featured = featured,
             active = active
         )
+    }
+
+    fun selectChatThread(thread: ShopChatThread?) {
+        _activeChatThread.value = thread
+    }
+
+    fun openChatForProduct(product: ShopProduct?, onOpened: (ShopChatThread) -> Unit = {}) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repo.startOrGetChatThread(profile, product)
+            _isBusy.value = false
+            res.onSuccess { thread ->
+                _activeChatThread.value = thread
+                onOpened(thread)
+            }.onFailure { err ->
+                _feedback.value = CommerceFeedback(err.message ?: "Unable to start chat.", isError = true)
+            }
+        }
+    }
+
+    fun sendChatMessage(chatId: String, text: String) {
+        viewModelScope.launch {
+            val res = repo.sendChatMessage(chatId, profile, text)
+            res.onFailure { err ->
+                _feedback.value = CommerceFeedback(err.message ?: "Message failed.", isError = true)
+            }
+        }
     }
 
     fun deleteProduct(productId: String) = runAction("Product removed.") {
