@@ -84,7 +84,8 @@ fun SellerStorefrontPage(
     language: ShopLanguage,
     onBack: () -> Unit,
     onChatShop: (String, String) -> Unit,
-    onSelectProduct: (ShopProduct) -> Unit
+    onSelectProduct: (ShopProduct) -> Unit,
+    companyLogoUrl: String = ""
 ) {
     BackHandler { onBack() }
 
@@ -141,20 +142,14 @@ fun SellerStorefrontPage(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (isVerified) VerifiedBlueContainer else GoldContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = sellerName.take(1).uppercase().ifBlank { "S" },
-                            color = if (isVerified) VerifiedBlue else ChampagneGold,
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    }
+                    val resolvedLogo = if (sellerUid == "BAQEER") companyLogoUrl else seller?.logoUrl.orEmpty()
+                    ShopLogoAvatar(
+                        logoUrl = resolvedLogo,
+                        fallbackName = sellerName,
+                        size = 56.dp,
+                        isVerified = isVerified,
+                        cornerRadius = 14.dp
+                    )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(

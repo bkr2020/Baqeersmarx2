@@ -93,6 +93,52 @@ object ProductMediaHelper {
         }
 
     /**
+     * Compresses a picked shop/company logo into a crisp, compact Base64 JPEG data URL
+     * (max 240px) so logos render fast across every screen and stay well under Firestore limits.
+     */
+    suspend fun compressLogoToDataUrl(context: Context, uri: Uri): String? =
+        withContext(Dispatchers.IO) {
+            try {
+                val maxDim = 240
+                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, boundsOpts)
+                }
+                val origW = boundsOpts.outWidth
+                val origH = boundsOpts.outHeight
+                if (origW <= 0 || origH <= 0) return@withContext null
+
+                var sampleSize = 1
+                while (origW / (sampleSize * 2) >= maxDim || origH / (sampleSize * 2) >= maxDim) {
+                    sampleSize *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, decodeOpts)
+                } ?: return@withContext null
+
+                val maxSide = maxOf(decoded.width, decoded.height)
+                val scaled = if (maxSide > maxDim) {
+                    val ratio = maxDim.toFloat() / maxSide.toFloat()
+                    val targetW = (decoded.width * ratio).toInt().coerceAtLeast(1)
+                    val targetH = (decoded.height * ratio).toInt().coerceAtLeast(1)
+                    Bitmap.createScaledBitmap(decoded, targetW, targetH, true).also {
+                        if (it !== decoded) decoded.recycle()
+                    }
+                } else decoded
+
+                val baos = ByteArrayOutputStream()
+                scaled.compress(Bitmap.CompressFormat.JPEG, 72, baos)
+                val bytes = baos.toByteArray()
+                scaled.recycle()
+
+                "data:image/jpeg;base64,${Base64.encodeToString(bytes, Base64.NO_WRAP)}"
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+    /**
      * Copies a picked product video into app-private storage so it stays playable after restart
      * without requesting broad storage permissions.
      */

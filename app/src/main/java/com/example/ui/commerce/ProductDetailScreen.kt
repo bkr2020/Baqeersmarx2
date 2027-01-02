@@ -113,7 +113,8 @@ fun ProductDetailScreen(
     onChatSeller: (ShopProduct) -> Unit,
     onVisitStore: (String, String) -> Unit,
     onSelectProduct: (ShopProduct) -> Unit,
-    onSubmitReview: (ShopProduct, Int, String) -> Unit
+    onSubmitReview: (ShopProduct, Int, String) -> Unit,
+    companyLogoUrl: String = ""
 ) {
     BackHandler { onBack() }
 
@@ -578,20 +579,14 @@ fun ProductDetailScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (isSellerVerified) VerifiedBlueContainer else GoldContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = sellerName.take(1).uppercase().ifBlank { "S" },
-                                    color = if (isSellerVerified) VerifiedBlue else ChampagneGold,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    style = MaterialTheme.typography.titleLarge
-                                )
-                            }
+                            val resolvedLogo = if (sellerUid == "BAQEER") companyLogoUrl else seller?.logoUrl.orEmpty()
+                            ShopLogoAvatar(
+                                logoUrl = resolvedLogo,
+                                fallbackName = sellerName,
+                                size = 48.dp,
+                                isVerified = isSellerVerified,
+                                cornerRadius = 12.dp
+                            )
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                     Text(

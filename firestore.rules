@@ -722,6 +722,7 @@ service cloud.firestore {
                        (!('bankName' in incoming()) || (incoming().bankName is string && incoming().bankName.size() <= 80)) &&
                        (!('accountName' in incoming()) || (incoming().accountName is string && incoming().accountName.size() <= 100)) &&
                        (!('accountNumber' in incoming()) || (incoming().accountNumber is string && incoming().accountNumber.size() <= 20)) &&
+                       (!('logoUrl' in incoming()) || (incoming().logoUrl is string && incoming().logoUrl.size() <= 350000)) &&
                        incoming().status == 'PENDING' &&
                        incoming().commissionPercent is int && incoming().commissionPercent >= 0 && incoming().commissionPercent <= 50 &&
                        incoming().totalSalesNgn == 0 &&
@@ -754,7 +755,8 @@ service cloud.firestore {
                           (!('bankName' in incoming()) || (incoming().bankName is string && incoming().bankName.size() <= 80)) &&
                           (!('accountName' in incoming()) || (incoming().accountName is string && incoming().accountName.size() <= 100)) &&
                           (!('accountNumber' in incoming()) || (incoming().accountNumber is string && incoming().accountNumber.size() <= 20)) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['businessName', 'phone', 'categoryFocus', 'bankName', 'accountName', 'accountNumber', 'updatedAt']))
+                          (!('logoUrl' in incoming()) || (incoming().logoUrl is string && incoming().logoUrl.size() <= 350000)) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['businessName', 'phone', 'categoryFocus', 'bankName', 'accountName', 'accountNumber', 'logoUrl', 'updatedAt']))
                        );
 
       allow delete: if isSuperAdmin() && isValidId(sellerId);
@@ -965,6 +967,7 @@ service cloud.firestore {
                                (!('bankName' in incoming()) || (incoming().bankName is string && incoming().bankName.size() <= 80)) &&
                                (!('accountName' in incoming()) || (incoming().accountName is string && incoming().accountName.size() <= 100)) &&
                                (!('accountNumber' in incoming()) || (incoming().accountNumber is string && incoming().accountNumber.size() <= 20)) &&
+                               (!('logoUrl' in incoming()) || (incoming().logoUrl is string && incoming().logoUrl.size() <= 350000)) &&
                                isValidTimestamp(incoming().updatedAt);
       allow delete: if false;
     }

@@ -1670,3 +1670,59 @@ test("Product reviews (shop_reviews): signed-in read, valid rating/comment creat
   await assertSucceeds(admin.collection("shop_reviews").doc("rev_1").delete());
 });
 
+test("Shop & Company logoUrl uploads on shop_sellers and shop_settings", async () => {
+  await seedBaseFixtures();
+  const agentA = testEnv.authenticatedContext(AGENT_A_UID).firestore();
+  const admin = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const t = pastDate(8000);
+  const sampleLogo = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==";
+
+  // Seller can create application with logoUrl
+  await assertSucceeds(
+    agentA.collection("shop_sellers").doc(AGENT_A_UID).set({
+      ownerUid: AGENT_A_UID,
+      businessName: "Kano Gold Plaza",
+      ownerName: "Agent Alpha",
+      phone: "08031112222",
+      categoryFocus: "Jewelry",
+      logoUrl: sampleLogo,
+      status: "PENDING",
+      commissionPercent: 10,
+      totalSalesNgn: 0,
+      pendingPayoutNgn: 0,
+      paidOutNgn: 0,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // Seller can update own logoUrl
+  await assertSucceeds(
+    agentA.collection("shop_sellers").doc(AGENT_A_UID).update({
+      logoUrl: "data:image/jpeg;base64,/9j/NEWLOGO==",
+      updatedAt: pastDate(4000),
+    })
+  );
+
+  // Non-admin cannot set official company logo in shop_settings
+  await assertFails(
+    agentA.collection("shop_settings").doc("store").set({
+      businessName: "BAQEER SMARTX LIMITED",
+      defaultLanguage: "EN",
+      logoUrl: sampleLogo,
+      updatedAt: t,
+    })
+  );
+
+  // Admin can save official company logo in shop_settings
+  await assertSucceeds(
+    admin.collection("shop_settings").doc("store").set({
+      businessName: "BAQEER SMARTX LIMITED",
+      defaultLanguage: "EN",
+      logoUrl: sampleLogo,
+      updatedAt: t,
+    })
+  );
+});
+
+

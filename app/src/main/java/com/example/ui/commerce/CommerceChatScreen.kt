@@ -88,7 +88,8 @@ fun CommerceChatScreen(
     approvedSellers: List<ShopSeller> = emptyList(),
     verifiedBadges: Map<String, VerifiedBadge> = emptyMap(),
     onStartShopChat: (ShopSeller) -> Unit = {},
-    language: ShopLanguage = ShopLanguage.ENGLISH
+    language: ShopLanguage = ShopLanguage.ENGLISH,
+    companyLogoUrl: String = ""
 ) {
     val isHausa = language == ShopLanguage.HAUSA
     val chatableShops = remember(approvedSellers, profile.userId) {
@@ -112,12 +113,13 @@ fun CommerceChatScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Box(
-                                modifier = Modifier.size(44.dp).clip(CircleShape).background(GoldContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Outlined.Storefront, contentDescription = null, tint = ChampagneGold)
-                            }
+                            ShopLogoAvatar(
+                                logoUrl = companyLogoUrl,
+                                fallbackName = "Baqeer SmartX",
+                                size = 44.dp,
+                                isCircle = true,
+                                isVerified = true
+                            )
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -166,16 +168,13 @@ fun CommerceChatScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Box(
-                                            modifier = Modifier.size(34.dp).clip(CircleShape).background(GoldContainer),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = shop.businessName.take(1).uppercase().ifBlank { "S" },
-                                                color = ChampagneGold,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
+                                        ShopLogoAvatar(
+                                            logoUrl = shop.logoUrl,
+                                            fallbackName = shop.businessName,
+                                            size = 34.dp,
+                                            isCircle = true,
+                                            isVerified = verifiedBadges.containsKey(shop.ownerUid) || verifiedBadges.containsKey(shop.id)
+                                        )
                                         Column {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -234,24 +233,25 @@ fun CommerceChatScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Box(
-                                modifier = Modifier.size(44.dp).clip(CircleShape).background(GoldContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = peerName.take(1).uppercase().ifBlank { "S" },
-                                    color = ChampagneGold,
-                                    fontWeight = FontWeight.Bold
-                                )
+                            val peerUid = if (isAdmin || thread.sellerUid == profile.userId) thread.buyerUid else thread.sellerUid
+                            val peerLogo = when {
+                                peerUid == "BAQEER" -> companyLogoUrl
+                                else -> approvedSellers.firstOrNull { it.ownerUid == peerUid || it.id == peerUid }?.logoUrl.orEmpty()
                             }
+                            val peerBadge = verifiedBadges[peerUid]
+                            val isPeerVerified = peerUid == "BAQEER" || peerBadge != null
+                            ShopLogoAvatar(
+                                logoUrl = peerLogo,
+                                fallbackName = peerName,
+                                size = 44.dp,
+                                isCircle = true,
+                                isVerified = isPeerVerified
+                            )
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    val peerUid = if (isAdmin || thread.sellerUid == profile.userId) thread.buyerUid else thread.sellerUid
-                                    val peerBadge = verifiedBadges[peerUid]
-                                    val isPeerVerified = peerUid == "BAQEER" || peerBadge != null
                                     Row(
                                         modifier = Modifier.weight(1f),
                                         verticalAlignment = Alignment.CenterVertically,

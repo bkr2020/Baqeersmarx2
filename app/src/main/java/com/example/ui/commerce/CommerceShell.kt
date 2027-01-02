@@ -236,6 +236,16 @@ fun CommerceShell(
                             ) {
                                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = ChampagneGold)
                             }
+                            if (subScreen == CommerceSubScreen.NONE && settings.hasLogo) {
+                                ShopLogoAvatar(
+                                    logoUrl = settings.logoUrl,
+                                    fallbackName = settings.businessName,
+                                    size = 32.dp,
+                                    isCircle = true,
+                                    isVerified = true,
+                                    modifier = Modifier.padding(end = 8.dp)
+                                )
+                            }
                             Column {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -312,7 +322,8 @@ fun CommerceShell(
                                 onSelectProduct = { prod ->
                                     visitingStore = null
                                     detailProduct = prod
-                                }
+                                },
+                                companyLogoUrl = settings.logoUrl
                             )
                         } else if (activeDetail != null) {
                             val sellerUid = activeDetail.sellerUid.ifBlank { "BAQEER" }
@@ -345,7 +356,8 @@ fun CommerceShell(
                                 },
                                 onVisitStore = { uid, name -> visitingStore = uid to name },
                                 onSelectProduct = { nextProd -> detailProduct = nextProd },
-                                onSubmitReview = viewModel::submitReview
+                                onSubmitReview = viewModel::submitReview,
+                                companyLogoUrl = settings.logoUrl
                             )
                         } else if (subScreen != CommerceSubScreen.NONE) {
                             when (subScreen) {
@@ -394,7 +406,8 @@ fun CommerceShell(
                                     onStartShopChat = { shop ->
                                         viewModel.openChatWithShop(shop.ownerUid.ifBlank { shop.id }, shop.businessName)
                                     },
-                                    language = language
+                                    language = language,
+                                    companyLogoUrl = settings.logoUrl
                                 )
                                 CommerceSubScreen.HIKIMA_AI -> HikimaAiScreen(
                                     isAdmin = isAdmin,

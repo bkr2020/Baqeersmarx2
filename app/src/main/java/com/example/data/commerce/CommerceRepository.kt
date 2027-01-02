@@ -622,7 +622,8 @@ class CommerceRepository(private val db: FirebaseFirestore) {
         categoryFocus: String,
         bankName: String = "",
         accountName: String = "",
-        accountNumber: String = ""
+        accountNumber: String = "",
+        logoUrl: String = ""
     ): Result<Unit> = safeCall(OperationType.CREATE, "$COL_SELLERS/${profile.userId}") {
         val uid = requireUserId()
         val now = FieldValue.serverTimestamp()
@@ -636,6 +637,7 @@ class CommerceRepository(private val db: FirebaseFirestore) {
                 "bankName" to bankName.trim().take(80),
                 "accountName" to accountName.trim().take(100),
                 "accountNumber" to accountNumber.filter(Char::isDigit).take(20),
+                "logoUrl" to logoUrl.trim(),
                 "status" to SellerStatus.PENDING.name,
                 "commissionPercent" to 10L,
                 "totalSalesNgn" to 0L,
@@ -654,7 +656,8 @@ class CommerceRepository(private val db: FirebaseFirestore) {
         categoryFocus: String,
         bankName: String,
         accountName: String,
-        accountNumber: String
+        accountNumber: String,
+        logoUrl: String = ""
     ): Result<Unit> = safeCall(OperationType.UPDATE, "$COL_SELLERS/$sellerId") {
         requireUserId()
         db.collection(COL_SELLERS).document(sellerId).update(
@@ -665,6 +668,7 @@ class CommerceRepository(private val db: FirebaseFirestore) {
                 "bankName" to bankName.trim().take(80),
                 "accountName" to accountName.trim().take(100),
                 "accountNumber" to accountNumber.filter(Char::isDigit).take(20),
+                "logoUrl" to logoUrl.trim(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
         ).await()
@@ -1069,6 +1073,7 @@ class CommerceRepository(private val db: FirebaseFirestore) {
                     "bankName" to settings.bankName.trim().take(80),
                     "accountName" to settings.accountName.trim().take(100),
                     "accountNumber" to settings.accountNumber.filter(Char::isDigit).take(20),
+                    "logoUrl" to settings.logoUrl.trim(),
                     "receiptFooter" to settings.receiptFooter.trim().take(200),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )

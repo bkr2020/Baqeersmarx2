@@ -438,8 +438,8 @@ fun SellersMarketplaceScreen(
     sellers: List<ShopSeller>,
     mySeller: ShopSeller? = null,
     myProductCount: Int = 0,
-    onApply: (String, String, String, String, String, String) -> Unit,
-    onUpdateProfile: (String, String, String, String, String, String) -> Unit = { _, _, _, _, _, _ -> },
+    onApply: (String, String, String, String, String, String, String) -> Unit,
+    onUpdateProfile: (String, String, String, String, String, String, String) -> Unit = { _, _, _, _, _, _, _ -> },
     onUpdateStatus: (String, SellerStatus, Long) -> Unit,
     onOpenMyProducts: () -> Unit = {},
     verifiedBadges: Map<String, VerifiedBadge> = emptyMap()
@@ -451,6 +451,7 @@ fun SellersMarketplaceScreen(
     var bankName by remember(currentSeller) { mutableStateOf(currentSeller?.bankName.orEmpty()) }
     var accountNumber by remember(currentSeller) { mutableStateOf(currentSeller?.accountNumber.orEmpty()) }
     var accountName by remember(currentSeller) { mutableStateOf(currentSeller?.accountName.orEmpty()) }
+    var logoUrl by remember(currentSeller) { mutableStateOf(currentSeller?.logoUrl.orEmpty()) }
 
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // Non-Admin Seller Onboarding / My Shop Dashboard
@@ -463,6 +464,16 @@ fun SellersMarketplaceScreen(
                             "Sell like Pinduoduo, 1688 & Alibaba: list your products with up to 5 photos & video, chat directly with buyers, and receive bank transfers straight to your account.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        ShopLogoPickerRow(
+                            title = "Shop / Company Logo",
+                            subtitle = "Pick a photo from your gallery to brand your shop across SmartX Market.",
+                            logoUrl = logoUrl,
+                            fallbackName = bizName.ifBlank { profile.displayName },
+                            onLogoPicked = { logoUrl = it },
+                            onRemoveLogo = { logoUrl = "" },
+                            testTagPrefix = "apply_seller_logo"
                         )
                         Spacer(Modifier.height(10.dp))
                         OutlinedTextField(value = bizName, onValueChange = { bizName = it.take(80) }, label = { Text("Shop / Business Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -482,7 +493,7 @@ fun SellersMarketplaceScreen(
                         Button(
                             onClick = {
                                 if (bizName.trim().length >= 2) {
-                                    onApply(bizName, phone, category, bankName, accountName, accountNumber)
+                                    onApply(bizName, phone, category, bankName, accountName, accountNumber, logoUrl)
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = RoyalGold, contentColor = OnGold),
@@ -498,14 +509,24 @@ fun SellersMarketplaceScreen(
                 }
                 item {
                     VaultCard(highlightGold = true) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val myBadge = verifiedBadges[currentSeller.ownerUid] ?: verifiedBadges[currentSeller.id]
+                            ShopLogoAvatar(
+                                logoUrl = currentSeller.logoUrl,
+                                fallbackName = currentSeller.businessName,
+                                size = 48.dp,
+                                isVerified = myBadge != null
+                            )
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(currentSeller.businessName, style = MaterialTheme.typography.titleLarge, color = TextPrimary, fontWeight = FontWeight.Bold)
-                                    val myBadge = verifiedBadges[currentSeller.ownerUid] ?: verifiedBadges[currentSeller.id]
                                     if (myBadge != null) VerifiedBlueBadge(isCompany = myBadge.isCompany, size = 18.dp)
                                 }
                                 Text("${currentSeller.categoryFocus} • ${currentSeller.commissionPercent}% marketplace fee", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
@@ -540,8 +561,18 @@ fun SellersMarketplaceScreen(
                 }
                 item {
                     VaultCard {
-                        Text("Edit Shop & Bank Account Details", style = MaterialTheme.typography.titleMedium, color = ChampagneGold)
+                        Text("Edit Shop Logo & Bank Account Details", style = MaterialTheme.typography.titleMedium, color = ChampagneGold)
                         Spacer(Modifier.height(8.dp))
+                        ShopLogoPickerRow(
+                            title = "Shop / Company Logo",
+                            subtitle = "Shown on your products, storefront banner, and chats.",
+                            logoUrl = logoUrl,
+                            fallbackName = bizName.ifBlank { currentSeller.businessName },
+                            onLogoPicked = { logoUrl = it },
+                            onRemoveLogo = { logoUrl = "" },
+                            testTagPrefix = "edit_seller_logo"
+                        )
+                        Spacer(Modifier.height(10.dp))
                         OutlinedTextField(value = bizName, onValueChange = { bizName = it.take(80) }, label = { Text("Shop / Business Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.height(8.dp))
                         OutlinedTextField(value = phone, onValueChange = { phone = it.take(24) }, label = { Text("Business Phone") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -557,12 +588,12 @@ fun SellersMarketplaceScreen(
                         Button(
                             onClick = {
                                 if (bizName.trim().length >= 2) {
-                                    onUpdateProfile(bizName, phone, category, bankName, accountName, accountNumber)
+                                    onUpdateProfile(bizName, phone, category, bankName, accountName, accountNumber, logoUrl)
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = RoyalGold, contentColor = OnGold),
                             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("seller_save_profile_btn")
-                        ) { Text("Save Shop & Bank Details", fontWeight = FontWeight.Bold) }
+                        ) { Text("Save Shop & Logo", fontWeight = FontWeight.Bold) }
                     }
                 }
             }
@@ -591,14 +622,24 @@ fun SellersMarketplaceScreen(
                     SellerStatus.SUSPENDED -> ErrorCrimson to ErrorContainer
                 }
                 VaultCard(highlightGold = s.parsedStatus == SellerStatus.PENDING) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val b = verifiedBadges[s.ownerUid] ?: verifiedBadges[s.id]
+                        ShopLogoAvatar(
+                            logoUrl = s.logoUrl,
+                            fallbackName = s.businessName,
+                            size = 44.dp,
+                            isVerified = b != null
+                        )
                         Column(modifier = Modifier.weight(1f)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Text(s.businessName, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                                val b = verifiedBadges[s.ownerUid] ?: verifiedBadges[s.id]
                                 if (b != null) VerifiedBlueBadge(isCompany = b.isCompany, size = 16.dp)
                             }
                             Text("${s.ownerName} • ${s.phone.ifBlank { "No phone" }}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
@@ -883,6 +924,7 @@ fun CrmSupportPromosSettingsView(
 
         CommerceSubScreen.SETTINGS -> {
             var bizName by remember(settings) { mutableStateOf(settings.businessName) }
+            var logoUrl by remember(settings) { mutableStateOf(settings.logoUrl) }
             var phone by remember(settings) { mutableStateOf(settings.supportPhone) }
             var address by remember(settings) { mutableStateOf(settings.storeAddress) }
             var bankName by remember(settings) { mutableStateOf(settings.bankName) }
@@ -900,6 +942,21 @@ fun CrmSupportPromosSettingsView(
                                 Text(language.label, color = ChampagneGold)
                             }
                         }
+                    }
+                }
+                item {
+                    VaultCard(highlightGold = true) {
+                        Text("Official Company / Store Logo", style = MaterialTheme.typography.titleMedium, color = ChampagneGold)
+                        Spacer(Modifier.height(8.dp))
+                        ShopLogoPickerRow(
+                            title = "Company Logo",
+                            subtitle = "Displayed on Baqeer SmartX header, products, storefront & chat.",
+                            logoUrl = logoUrl,
+                            fallbackName = bizName.ifBlank { "Baqeer SmartX" },
+                            onLogoPicked = { logoUrl = it },
+                            onRemoveLogo = { logoUrl = "" },
+                            testTagPrefix = "company_logo"
+                        )
                     }
                 }
                 item {
@@ -931,6 +988,7 @@ fun CrmSupportPromosSettingsView(
                                 onSaveSettings(
                                     settings.copy(
                                         businessName = bizName,
+                                        logoUrl = logoUrl,
                                         supportPhone = phone,
                                         storeAddress = address,
                                         bankName = bankName.trim(),

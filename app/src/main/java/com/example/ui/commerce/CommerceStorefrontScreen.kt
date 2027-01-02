@@ -466,11 +466,26 @@ fun CommerceStorefrontScreen(
                     }
                     items(shopEntries, key = { it.first }) { (uid, shopName, count) ->
                         val shopVerified = uid == "BAQEER" || verifiedBadges.containsKey(uid)
+                        val shopLogo = if (uid == "BAQEER") {
+                            settings.logoUrl
+                        } else {
+                            approvedSellers.firstOrNull { it.ownerUid == uid || it.id == uid }?.logoUrl.orEmpty()
+                        }
                         FilterChip(
                             selected = selectedSellerUid == uid,
                             onClick = { selectedSellerUid = if (selectedSellerUid == uid) null else uid },
                             leadingIcon = {
-                                Icon(Icons.Outlined.Storefront, contentDescription = null, modifier = Modifier.size(16.dp))
+                                if (shopLogo.isNotBlank()) {
+                                    ShopLogoAvatar(
+                                        logoUrl = shopLogo,
+                                        fallbackName = shopName,
+                                        size = 20.dp,
+                                        isCircle = true,
+                                        isVerified = shopVerified
+                                    )
+                                } else {
+                                    Icon(Icons.Outlined.Storefront, contentDescription = null, modifier = Modifier.size(16.dp))
+                                }
                             },
                             label = {
                                 Row(

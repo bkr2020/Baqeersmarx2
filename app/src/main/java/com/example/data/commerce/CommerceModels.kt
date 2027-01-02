@@ -328,11 +328,13 @@ data class ShopSeller(
     val bankName: String = "",
     val accountName: String = "",
     val accountNumber: String = "",
+    val logoUrl: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val parsedStatus: SellerStatus get() = SellerStatus.fromRaw(status)
     val hasBankAccount: Boolean get() = bankName.isNotBlank() && accountNumber.isNotBlank()
+    val hasLogo: Boolean get() = logoUrl.isNotBlank()
 }
 
 @Keep
@@ -594,11 +596,14 @@ data class ShopSettings(
     val bankName: String = "",
     val accountName: String = "",
     val accountNumber: String = "",
+    val logoUrl: String = "",
     val receiptFooter: String = "Thank you for shopping with Baqeer SmartX!",
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val hasBankAccount: Boolean
         get() = bankName.isNotBlank() && accountNumber.isNotBlank()
+    val hasLogo: Boolean
+        get() = logoUrl.isNotBlank()
 }
 
 @Keep

@@ -402,9 +402,10 @@ class CommerceViewModel(
         categoryFocus: String,
         bankName: String = "",
         accountName: String = "",
-        accountNumber: String = ""
+        accountNumber: String = "",
+        logoUrl: String = ""
     ) = runAction("Seller application submitted for Admin review.") {
-        repo.applyAsSeller(profile, businessName, phone, categoryFocus, bankName, accountName, accountNumber)
+        repo.applyAsSeller(profile, businessName, phone, categoryFocus, bankName, accountName, accountNumber, logoUrl)
     }
 
     fun updateSellerProfile(
@@ -413,9 +414,10 @@ class CommerceViewModel(
         categoryFocus: String,
         bankName: String,
         accountName: String,
-        accountNumber: String
-    ) = runAction("Shop profile & bank details saved.") {
-        repo.updateSellerProfile(profile.userId, businessName, phone, categoryFocus, bankName, accountName, accountNumber)
+        accountNumber: String,
+        logoUrl: String = ""
+    ) = runAction("Shop profile & logo saved.") {
+        repo.updateSellerProfile(profile.userId, businessName, phone, categoryFocus, bankName, accountName, accountNumber, logoUrl)
     }
 
     fun updateSellerStatus(sellerId: String, status: SellerStatus, commissionPercent: Long) =
