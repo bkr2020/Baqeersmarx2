@@ -11,8 +11,13 @@ import com.example.data.commerce.DebtPartyType
 import com.example.data.commerce.DeliveryStatus
 import com.example.data.commerce.ImportStatus
 import com.example.data.commerce.JournalEntry
+import com.example.data.commerce.KycIdType
+import com.example.data.commerce.KycRecord
+import com.example.data.commerce.KycStatus
+import com.example.data.commerce.KycType
 import com.example.data.commerce.ProductCategory
 import com.example.data.commerce.SellerStatus
+import com.example.data.commerce.VerifiedBadge
 import com.example.data.commerce.ShopBranch
 import com.example.data.commerce.ShopChatMessage
 import com.example.data.commerce.ShopChatThread
@@ -26,6 +31,7 @@ import com.example.data.commerce.ShopOrder
 import com.example.data.commerce.ShopOrderStatus
 import com.example.data.commerce.ShopProduct
 import com.example.data.commerce.ShopPromotion
+import com.example.data.commerce.ShopReview
 import com.example.data.commerce.ShopSeller
 import com.example.data.commerce.ShopSettings
 import com.example.data.commerce.ShopStockTransfer
@@ -78,6 +84,23 @@ class CommerceViewModel(
         repo.observeSellerOrders(profile.userId)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     }
+
+    val myKyc: StateFlow<KycRecord?> = repo.observeMyKyc(profile.userId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val allKyc: StateFlow<List<KycRecord>> = if (isAdmin) {
+        repo.observeAllKyc().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    } else MutableStateFlow(emptyList())
+
+    val verifiedBadges: StateFlow<Map<String, VerifiedBadge>> = repo.observeVerifiedBadges()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val pendingKycCount: StateFlow<Int> = allKyc
+        .map { list -> list.count { it.parsedStatus == KycStatus.PENDING } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val reviews: StateFlow<List<ShopReview>> = repo.observeReviews()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val tickets: StateFlow<List<ShopTicket>> = repo.observeTickets(isAdmin, profile.userId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -178,6 +201,9 @@ class CommerceViewModel(
             } else {
                 current + CartItem(product, 1)
             }
+        }
+        if (!isPos) {
+            _feedback.value = CommerceFeedback("Added ${product.name} to cart.")
         }
     }
 
@@ -301,6 +327,20 @@ class CommerceViewModel(
         }
     }
 
+    fun openChatWithShop(sellerUid: String, sellerName: String, onOpened: (ShopChatThread) -> Unit = {}) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repo.startOrGetShopChat(profile, sellerUid, sellerName)
+            _isBusy.value = false
+            res.onSuccess { thread ->
+                _activeChatThread.value = thread
+                onOpened(thread)
+            }.onFailure { err ->
+                _feedback.value = CommerceFeedback(err.message ?: "Unable to start chat.", isError = true)
+            }
+        }
+    }
+
     fun sendChatMessage(chatId: String, text: String) {
         viewModelScope.launch {
             val res = repo.sendChatMessage(chatId, profile, text)
@@ -317,6 +357,43 @@ class CommerceViewModel(
     fun updateOrderStatus(orderId: String, status: ShopOrderStatus, note: String) =
         runAction("Order updated to ${status.label}.") {
             repo.updateOrderStatus(orderId, status, note, profile)
+        }
+
+    fun submitKyc(
+        kycType: KycType,
+        fullName: String,
+        idType: KycIdType,
+        idNumber: String,
+        companyName: String,
+        rcNumber: String,
+        tinNumber: String,
+        businessAddress: String,
+        documentImageUrl: String,
+        cacDocImageUrl: String
+    ) = runAction("KYC submitted for Admin review!") {
+        repo.submitKyc(
+            profile = profile,
+            kycType = kycType,
+            fullName = fullName,
+            idType = idType,
+            idNumber = idNumber,
+            companyName = companyName,
+            rcNumber = rcNumber,
+            tinNumber = tinNumber,
+            businessAddress = businessAddress,
+            documentImageUrl = documentImageUrl,
+            cacDocImageUrl = cacDocImageUrl
+        )
+    }
+
+    fun reviewKyc(record: KycRecord, approve: Boolean, adminNote: String) =
+        runAction(if (approve) "KYC approved — Blue Badge activated!" else "KYC status updated.") {
+            repo.reviewKyc(record, approve, adminNote, profile)
+        }
+
+    fun submitReview(product: ShopProduct, rating: Int, comment: String) =
+        runAction("Thank you! Your review is live.") {
+            repo.submitReview(profile, product, rating, comment)
         }
 
     fun applyAsSeller(

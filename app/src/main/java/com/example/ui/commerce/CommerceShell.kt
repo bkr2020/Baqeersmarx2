@@ -68,6 +68,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.commerce.CommerceSubScreen
 import com.example.data.commerce.CommerceTab
 import com.example.data.commerce.SellerStatus
+import com.example.data.commerce.ShopProduct
 import com.example.data.commerce.ShopStrings
 import com.example.data.commerce.TicketStatus
 import com.example.data.commerce.formatNgn
@@ -96,6 +97,8 @@ fun CommerceShell(
     var currentTab by remember { mutableStateOf(CommerceTab.SHOP) }
     var subScreen by remember { mutableStateOf(CommerceSubScreen.NONE) }
     var showCartDialog by remember { mutableStateOf(false) }
+    var detailProduct by remember { mutableStateOf<ShopProduct?>(null) }
+    var visitingStore by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val products by viewModel.products.collectAsStateWithLifecycle()
     val orders by viewModel.orders.collectAsStateWithLifecycle()
@@ -104,6 +107,13 @@ fun CommerceShell(
     val mySeller by viewModel.mySeller.collectAsStateWithLifecycle()
     val isApprovedSeller by viewModel.isApprovedSeller.collectAsStateWithLifecycle()
     val sellerOrders by viewModel.sellerOrders.collectAsStateWithLifecycle()
+    val myKyc by viewModel.myKyc.collectAsStateWithLifecycle()
+    val allKyc by viewModel.allKyc.collectAsStateWithLifecycle()
+    val verifiedBadges by viewModel.verifiedBadges.collectAsStateWithLifecycle()
+    val pendingKycCount by viewModel.pendingKycCount.collectAsStateWithLifecycle()
+    val reviews by viewModel.reviews.collectAsStateWithLifecycle()
+    val isMyKycVerified = verifiedBadges.containsKey(viewModel.profile.userId)
+    val myBadgeIsCompany = verifiedBadges[viewModel.profile.userId]?.isCompany == true
     val tickets by viewModel.tickets.collectAsStateWithLifecycle()
     val branches by viewModel.branches.collectAsStateWithLifecycle()
     val transfers by viewModel.transfers.collectAsStateWithLifecycle()
@@ -135,9 +145,13 @@ fun CommerceShell(
     }
 
     val cartQty = cart.sumOf { it.quantity }
+    val isFullScreenOverlay = detailProduct != null || visitingStore != null
 
     BackHandler {
         when {
+            visitingStore != null -> visitingStore = null
+            detailProduct != null -> detailProduct = null
+            subScreen == CommerceSubScreen.CHAT && activeChatThread != null -> viewModel.selectChatThread(null)
             subScreen != CommerceSubScreen.NONE -> subScreen = CommerceSubScreen.NONE
             currentTab != CommerceTab.SHOP -> currentTab = CommerceTab.SHOP
             else -> onExitMarket()
@@ -167,7 +181,7 @@ fun CommerceShell(
             containerColor = VoidNavy,
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
-                if (!useRail) {
+                if (!useRail && !isFullScreenOverlay) {
                     NavigationBar(containerColor = SurfaceNavy) {
                         visibleTabs.forEach { tab ->
                             val (label, selIcon, unselIcon) = tabMeta(tab, language, isAdmin)
@@ -185,7 +199,7 @@ fun CommerceShell(
             }
         ) { innerPadding ->
             Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                if (useRail) {
+                if (useRail && !isFullScreenOverlay) {
                     NavigationRail(containerColor = SurfaceNavy, modifier = Modifier.fillMaxHeight()) {
                         visibleTabs.forEach { tab ->
                             val (label, selIcon, unselIcon) = tabMeta(tab, language, isAdmin)
@@ -202,7 +216,8 @@ fun CommerceShell(
                 }
 
                 Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    // Market Header Bar
+                    // Market Header Bar (hidden during 1688 full-screen product/store views)
+                    if (!isFullScreenOverlay) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -211,20 +226,31 @@ fun CommerceShell(
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                             IconButton(
                                 onClick = {
-                                    if (subScreen != CommerceSubScreen.NONE) subScreen = CommerceSubScreen.NONE
-                                    else onExitMarket()
+                                    when {
+                                        subScreen == CommerceSubScreen.CHAT && activeChatThread != null -> viewModel.selectChatThread(null)
+                                        subScreen != CommerceSubScreen.NONE -> subScreen = CommerceSubScreen.NONE
+                                        else -> onExitMarket()
+                                    }
                                 },
                                 modifier = Modifier.testTag("commerce_back_button")
                             ) {
                                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = ChampagneGold)
                             }
                             Column {
-                                Text(
-                                    text = if (subScreen == CommerceSubScreen.NONE) "SmartX Market" else subScreen.name.replace("_", " "),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = TextPrimary,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = if (subScreen == CommerceSubScreen.NONE) "SmartX Market" else subScreen.name.replace("_", " "),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    if (isMyKycVerified && subScreen == CommerceSubScreen.NONE) {
+                                        VerifiedBlueBadge(isCompany = myBadgeIsCompany, size = 15.dp)
+                                    }
+                                }
                                 Text(
                                     text = if (subScreen == CommerceSubScreen.NONE) "Baqeer SmartX Limited • ${language.code}" else "Tap back to return to Hub",
                                     style = MaterialTheme.typography.labelSmall,
@@ -255,13 +281,73 @@ fun CommerceShell(
                             }
                         }
                     }
+                    }
 
                     feedback?.let { fb ->
                         FeedbackBanner(text = fb.text, isError = fb.isError, onDismiss = viewModel::clearFeedback)
                     }
 
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        if (subScreen != CommerceSubScreen.NONE) {
+                        val activeStore = visitingStore
+                        val activeDetail = detailProduct?.let { dp -> products.firstOrNull { it.id == dp.id } ?: dp }
+                        if (activeStore != null) {
+                            val (storeUid, storeName) = activeStore
+                            val matchedSeller = approvedSellers.firstOrNull { it.ownerUid == storeUid || it.id == storeUid }
+                            SellerStorefrontPage(
+                                sellerUid = storeUid,
+                                sellerName = storeName,
+                                seller = matchedSeller,
+                                products = products,
+                                reviews = reviews,
+                                verifiedBadges = verifiedBadges,
+                                language = language,
+                                onBack = { visitingStore = null },
+                                onChatShop = { uid, name ->
+                                    viewModel.openChatWithShop(uid, name) {
+                                        visitingStore = null
+                                        detailProduct = null
+                                        subScreen = CommerceSubScreen.CHAT
+                                    }
+                                },
+                                onSelectProduct = { prod ->
+                                    visitingStore = null
+                                    detailProduct = prod
+                                }
+                            )
+                        } else if (activeDetail != null) {
+                            val sellerUid = activeDetail.sellerUid.ifBlank { "BAQEER" }
+                            val matchedSeller = approvedSellers.firstOrNull { it.ownerUid == sellerUid || it.id == sellerUid }
+                            ProductDetailScreen(
+                                product = activeDetail,
+                                allProducts = products,
+                                reviews = reviews,
+                                seller = matchedSeller,
+                                verifiedBadges = verifiedBadges,
+                                isWishlisted = activeDetail.id in wishlistIds,
+                                language = language,
+                                onBack = { detailProduct = null },
+                                onToggleWishlist = { viewModel.toggleWishlist(activeDetail.id) },
+                                onAddToCart = { p -> viewModel.addToCart(p, false) },
+                                onOrderNow = { p ->
+                                    viewModel.addToCart(p, false)
+                                    detailProduct = null
+                                    visitingStore = null
+                                    subScreen = CommerceSubScreen.NONE
+                                    currentTab = CommerceTab.SHOP
+                                    showCartDialog = true
+                                },
+                                onChatSeller = { p ->
+                                    viewModel.openChatForProduct(p) {
+                                        detailProduct = null
+                                        visitingStore = null
+                                        subScreen = CommerceSubScreen.CHAT
+                                    }
+                                },
+                                onVisitStore = { uid, name -> visitingStore = uid to name },
+                                onSelectProduct = { nextProd -> detailProduct = nextProd },
+                                onSubmitReview = viewModel::submitReview
+                            )
+                        } else if (subScreen != CommerceSubScreen.NONE) {
                             when (subScreen) {
                                 CommerceSubScreen.OWNER_CONTROL -> OwnerControlCenterScreen(products, orders, expenses, debts, sellers, imports)
                                 CommerceSubScreen.FINANCE -> CommerceFinanceScreen(orders, expenses, journal, viewModel::recordExpense)
@@ -279,7 +365,18 @@ fun CommerceShell(
                                     onOpenMyProducts = {
                                         subScreen = CommerceSubScreen.NONE
                                         currentTab = CommerceTab.INVENTORY
-                                    }
+                                    },
+                                    verifiedBadges = verifiedBadges
+                                )
+                                CommerceSubScreen.KYC -> CommerceKycScreen(
+                                    profile = viewModel.profile,
+                                    isAdmin = isAdmin,
+                                    myKyc = myKyc,
+                                    allKyc = allKyc,
+                                    verifiedBadges = verifiedBadges,
+                                    language = language,
+                                    onSubmitKyc = viewModel::submitKyc,
+                                    onReviewKyc = viewModel::reviewKyc
                                 )
                                 CommerceSubScreen.BRANCHES -> BranchesAndDeliveriesScreen(false, branches, transfers, deliveries, isAdmin, viewModel::saveBranch, viewModel::updateDelivery)
                                 CommerceSubScreen.DELIVERIES -> BranchesAndDeliveriesScreen(true, branches, transfers, deliveries, isAdmin, viewModel::saveBranch, viewModel::updateDelivery)
@@ -291,7 +388,13 @@ fun CommerceShell(
                                     observeMessages = viewModel::observeMessagesFor,
                                     onSelectThread = viewModel::selectChatThread,
                                     onStartGeneralChat = { viewModel.openChatForProduct(null) },
-                                    onSendMessage = viewModel::sendChatMessage
+                                    onSendMessage = viewModel::sendChatMessage,
+                                    approvedSellers = approvedSellers,
+                                    verifiedBadges = verifiedBadges,
+                                    onStartShopChat = { shop ->
+                                        viewModel.openChatWithShop(shop.ownerUid.ifBlank { shop.id }, shop.businessName)
+                                    },
+                                    language = language
                                 )
                                 CommerceSubScreen.HIKIMA_AI -> HikimaAiScreen(
                                     isAdmin = isAdmin,
@@ -341,12 +444,20 @@ fun CommerceShell(
                                     onCheckout = { viewModel.checkout(it, false) },
                                     onFindCoupon = viewModel::findActiveCoupon,
                                     approvedSellers = approvedSellers,
+                                    verifiedBadges = verifiedBadges,
                                     onOpenVoucherData = onOpenVoucherData,
                                     onOpenSellerCenter = { subScreen = CommerceSubScreen.SELLERS },
+                                    onOpenChatInbox = {
+                                        viewModel.selectChatThread(null)
+                                        subScreen = CommerceSubScreen.CHAT
+                                    },
                                     onChatSeller = { prod ->
                                         viewModel.openChatForProduct(prod) {
                                             subScreen = CommerceSubScreen.CHAT
                                         }
+                                    },
+                                    onOpenProductDetail = { prod ->
+                                        detailProduct = prod
                                     }
                                 )
                                 CommerceTab.POS -> CommercePosScreen(
@@ -382,6 +493,8 @@ fun CommerceShell(
                                     lowStockCount = products.count { it.isLowStock || it.isOutOfStock },
                                     openTicketsCount = tickets.count { it.parsedStatus == TicketStatus.OPEN },
                                     pendingSellersCount = sellers.count { it.parsedStatus == SellerStatus.PENDING },
+                                    pendingKycCount = pendingKycCount,
+                                    isMyKycVerified = isMyKycVerified,
                                     onOpenSubScreen = { subScreen = it }
                                 )
                             }

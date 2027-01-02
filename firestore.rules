@@ -161,7 +161,7 @@ service cloud.firestore {
       return data.recipientUid is string && data.recipientUid.size() >= 1 && data.recipientUid.size() <= 128 &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
              data.message is string && data.message.size() >= 1 && data.message.size() <= 300 &&
-             data.type in ['REQUEST_SUBMITTED', 'REQUEST_APPROVED', 'REQUEST_REJECTED', 'LOW_STOCK', 'ACCOUNT_STATUS', 'DATA_ORDER_SUBMITTED', 'DATA_ORDER_UPDATED', 'WALLET_FUNDED', 'VIRTUAL_ACCOUNT_ASSIGNED', 'AIRTIME_ORDER_SUBMITTED', 'SHOP_ORDER_SUBMITTED', 'SHOP_ORDER_UPDATED', 'SELLER_STATUS_UPDATE'] &&
+             data.type in ['REQUEST_SUBMITTED', 'REQUEST_APPROVED', 'REQUEST_REJECTED', 'LOW_STOCK', 'ACCOUNT_STATUS', 'DATA_ORDER_SUBMITTED', 'DATA_ORDER_UPDATED', 'WALLET_FUNDED', 'VIRTUAL_ACCOUNT_ASSIGNED', 'AIRTIME_ORDER_SUBMITTED', 'SHOP_ORDER_SUBMITTED', 'SHOP_ORDER_UPDATED', 'SELLER_STATUS_UPDATE', 'KYC_STATUS_UPDATE'] &&
              data.read is bool &&
              (!('referenceId' in data) || (data.referenceId is string && data.referenceId.size() <= 128)) &&
              isValidTimestamp(data.createdAt);
@@ -444,7 +444,7 @@ service cloud.firestore {
                        isValidNotification(incoming()) &&
                        incoming().read == false && (
                          isAdmin() ||
-                         (isActiveAgent() && incoming().type in ['REQUEST_SUBMITTED', 'DATA_ORDER_SUBMITTED', 'AIRTIME_ORDER_SUBMITTED', 'VIRTUAL_ACCOUNT_ASSIGNED', 'SHOP_ORDER_SUBMITTED'] && incoming().recipientUid == 'ADMIN_TEAM') ||
+                         (isActiveAgent() && incoming().type in ['REQUEST_SUBMITTED', 'DATA_ORDER_SUBMITTED', 'AIRTIME_ORDER_SUBMITTED', 'VIRTUAL_ACCOUNT_ASSIGNED', 'SHOP_ORDER_SUBMITTED', 'KYC_STATUS_UPDATE'] && incoming().recipientUid == 'ADMIN_TEAM') ||
                          (hasActiveUserDoc() && incoming().type == 'SHOP_ORDER_SUBMITTED' &&
                           exists(/databases/$(database)/documents/shop_sellers/$(incoming().recipientUid)) &&
                           get(/databases/$(database)/documents/shop_sellers/$(incoming().recipientUid)).data.status == 'APPROVED')
@@ -975,7 +975,7 @@ service cloud.firestore {
         return isAdmin() || data.buyerUid == request.auth.uid || data.sellerUid == request.auth.uid;
       }
 
-      allow get: if isSignedIn() && isValidId(chatId) && isChatParticipant(existing());
+      allow get: if isSignedIn() && isValidId(chatId) && (resource == null || isChatParticipant(existing()));
       allow list: if isAdmin() || (isSignedIn() && resource.data.buyerUid == request.auth.uid) || (isSignedIn() && resource.data.sellerUid == request.auth.uid);
 
       allow create: if hasActiveUserDoc() &&
@@ -1020,6 +1020,97 @@ service cloud.firestore {
 
         allow update, delete: if false;
       }
+    }
+
+    // --- 27. USER & COMPANY KYC VERIFICATION (PRIVATE PII — OWNER & ADMIN ONLY) ---
+    match /shop_kyc/{userId} {
+      function isValidKyc(data) {
+        return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+               data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80 &&
+               data.userEmail is string && data.userEmail.size() <= 160 &&
+               data.kycType in ['USER', 'COMPANY'] &&
+               data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100 &&
+               data.idType in ['NIN', 'VOTER_CARD', 'PASSPORT', 'DRIVERS_LICENSE'] &&
+               data.idNumber is string && data.idNumber.size() >= 4 && data.idNumber.size() <= 40 &&
+               (!('companyName' in data) || (data.companyName is string && data.companyName.size() <= 100)) &&
+               (!('rcNumber' in data) || (data.rcNumber is string && data.rcNumber.size() <= 40)) &&
+               (!('tinNumber' in data) || (data.tinNumber is string && data.tinNumber.size() <= 40)) &&
+               (!('businessAddress' in data) || (data.businessAddress is string && data.businessAddress.size() <= 200)) &&
+               (!('documentImageUrl' in data) || (data.documentImageUrl is string && data.documentImageUrl.size() <= 450000)) &&
+               (!('cacDocImageUrl' in data) || (data.cacDocImageUrl is string && data.cacDocImageUrl.size() <= 450000)) &&
+               data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+               (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 300)) &&
+               (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid.size() <= 128)) &&
+               (!('reviewedAt' in data) || isValidTimestamp(data.reviewedAt)) &&
+               isValidTimestamp(data.createdAt) &&
+               isValidTimestamp(data.updatedAt);
+      }
+
+      allow get: if isSignedIn() && isValidId(userId) && (
+        isAdmin() || request.auth.uid == userId
+      );
+      allow list: if isAdmin();
+
+      allow create: if hasActiveUserDoc() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       isValidKyc(incoming());
+
+      allow update: if isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidKyc(incoming()) && (
+                         (isAdmin() &&
+                          incoming().status in ['PENDING', 'APPROVED', 'REJECTED']) ||
+                         (hasActiveUserDoc() &&
+                          request.auth.uid == userId &&
+                          existing().status == 'REJECTED' &&
+                          incoming().status == 'PENDING' &&
+                          incoming().adminNote == '')
+                       );
+
+      allow delete: if false;
+    }
+
+    // --- 28. PUBLIC VERIFIED BADGES (ZERO PII — BLUE CHECKMARK DIRECTORY) ---
+    match /verified_badges/{userId} {
+      allow get, list: if isSignedIn();
+
+      allow create, update: if isAdmin() &&
+                               isValidId(userId) &&
+                               incoming().userId == userId &&
+                               incoming().badgeType in ['USER', 'COMPANY'] &&
+                               incoming().label is string && incoming().label.size() >= 1 && incoming().label.size() <= 100 &&
+                               incoming().verified is bool &&
+                               isValidTimestamp(incoming().updatedAt);
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // --- 29. PRODUCT REVIEWS & RATINGS (1688-STYLE SOCIAL PROOF) ---
+    match /shop_reviews/{reviewId} {
+      allow get, list: if isSignedIn();
+
+      allow create: if hasActiveUserDoc() &&
+                       isValidId(reviewId) &&
+                       incoming().buyerUid == request.auth.uid &&
+                       incoming().buyerName is string && incoming().buyerName.size() >= 1 && incoming().buyerName.size() <= 80 &&
+                       incoming().productId is string && incoming().productId.size() >= 1 && incoming().productId.size() <= 128 &&
+                       incoming().rating is int && incoming().rating >= 1 && incoming().rating <= 5 &&
+                       incoming().comment is string && incoming().comment.size() >= 2 && incoming().comment.size() <= 500 &&
+                       isValidTimestamp(incoming().createdAt);
+
+      allow update: if isValidId(reviewId) && (
+        isAdmin() || (hasActiveUserDoc() && existing().buyerUid == request.auth.uid)
+      ) && incoming().buyerUid == existing().buyerUid &&
+           incoming().productId == existing().productId &&
+           incoming().createdAt == existing().createdAt &&
+           incoming().rating is int && incoming().rating >= 1 && incoming().rating <= 5 &&
+           incoming().comment is string && incoming().comment.size() >= 2 && incoming().comment.size() <= 500;
+
+      allow delete: if isValidId(reviewId) && (isAdmin() || existing().buyerUid == request.auth.uid);
     }
   }
 }

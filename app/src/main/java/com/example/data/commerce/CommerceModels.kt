@@ -64,6 +64,8 @@ object ShopStrings {
     fun tabMyShop(lang: ShopLanguage) = if (lang == ShopLanguage.HAUSA) "Shagona" else "My Shop"
     fun shopsTitle(lang: ShopLanguage) = if (lang == ShopLanguage.HAUSA) "Shagunan Kasuwa" else "Verified Shops"
     fun sellHere(lang: ShopLanguage) = if (lang == ShopLanguage.HAUSA) "Bude Shago" else "Open Shop"
+    fun kycTitle(lang: ShopLanguage) = if (lang == ShopLanguage.HAUSA) "Tantancewa (KYC)" else "KYC Verification"
+    fun kycVerified(lang: ShopLanguage) = if (lang == ShopLanguage.HAUSA) "An Tantance (Blue Tick)" else "Verified (Blue Badge)"
 }
 
 fun generateTransferTrackingId(): String {
@@ -625,6 +627,20 @@ data class ShopChatMessage(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class ShopReview(
+    @DocumentId val id: String = "",
+    val productId: String = "",
+    val sellerUid: String = "BAQEER",
+    val buyerUid: String = "",
+    val buyerName: String = "",
+    val rating: Int = 5,
+    val comment: String = "",
+    val variantLabel: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
 // Navigation destinations inside the Commerce Ecosystem side module
 enum class CommerceTab(val tag: String) {
     SHOP("nav_commerce_shop"),
@@ -649,7 +665,71 @@ enum class CommerceSubScreen {
     SETTINGS,
     OWNER_CONTROL,
     HIKIMA_AI,
-    WISHLIST
+    WISHLIST,
+    KYC
+}
+
+enum class KycType(val label: String, val labelHa: String) {
+    USER("Personal User KYC", "KYC na Mutum"),
+    COMPANY("Company / Shop KYC", "KYC na Kamfani")
+}
+
+enum class KycStatus(val label: String, val labelHa: String) {
+    PENDING("Under Review", "Yana Jiran Amincewa"),
+    APPROVED("Verified", "An Tantance"),
+    REJECTED("Rejected", "An Ki Amincewa")
+}
+
+enum class KycIdType(val label: String) {
+    NIN("NIN Slip / Card"),
+    VOTER_CARD("Voter's Card"),
+    PASSPORT("International Passport"),
+    DRIVERS_LICENSE("Driver's License")
+}
+
+@Keep
+@IgnoreExtraProperties
+data class KycRecord(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val userName: String = "",
+    val userEmail: String = "",
+    val kycType: String = KycType.USER.name,
+    val fullName: String = "",
+    val idType: String = KycIdType.NIN.name,
+    val idNumber: String = "",
+    val companyName: String = "",
+    val rcNumber: String = "",
+    val tinNumber: String = "",
+    val businessAddress: String = "",
+    val documentImageUrl: String = "",
+    val cacDocImageUrl: String = "",
+    val status: String = KycStatus.PENDING.name,
+    val adminNote: String = "",
+    val reviewedByUid: String = "",
+    @ServerTimestamp val reviewedAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val parsedType: KycType
+        get() = KycType.entries.firstOrNull { it.name == kycType } ?: KycType.USER
+    val parsedStatus: KycStatus
+        get() = KycStatus.entries.firstOrNull { it.name == status } ?: KycStatus.PENDING
+    val parsedIdType: KycIdType
+        get() = KycIdType.entries.firstOrNull { it.name == idType } ?: KycIdType.NIN
+}
+
+@Keep
+@IgnoreExtraProperties
+data class VerifiedBadge(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val badgeType: String = KycType.USER.name,
+    val label: String = "",
+    val verified: Boolean = true,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val isCompany: Boolean get() = badgeType == KycType.COMPANY.name
 }
 
 // Cart checkout request

@@ -19,8 +19,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 
 private const val TAG = "HikimaAiRepository"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val PRIMARY_TIMEOUT_MS = 12_000L
+private const val FALLBACK_TIMEOUT_MS = 25_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -55,7 +55,7 @@ class HikimaAiRepository {
                 "answering about stock, orders, revenue, profits, expenses, debts, or China imports. " +
                 "Never invent sales numbers or products that are not in the provided snapshot; " +
                 "if data is empty, say so clearly and suggest practical next steps. " +
-                "Keep answers well-structured and concise for mobile reading."
+                "Keep replies fast, clear, and concise (2-5 short lines or bullets) unless the user asks for full details."
         )
     }
 
@@ -71,12 +71,13 @@ class HikimaAiRepository {
         )
 
     private val primaryModel by lazy {
-        // gemini-4-hydrogen defaults to HIGH and rejects MINIMAL with HTTP 400; LOW keeps latency low safely.
-        createModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
+        // Ultra-fast model for interactive chat latency; uses MINIMAL thinking so first tokens arrive quickly.
+        createModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
     }
 
     private val fallbackModel by lazy {
-        createModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
+        // gemini-4-hydrogen rejects MINIMAL with HTTP 400; LOW keeps latency low safely.
+        createModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -121,10 +122,10 @@ class HikimaAiRepository {
     ): String {
         val sdkHistory = history
             .filter { !it.isStreaming && it.text.isNotBlank() }
-            .takeLast(16)
+            .takeLast(8)
             .map { msg ->
                 content(if (msg.isUser) "user" else "model") {
-                    text(msg.text)
+                    text(msg.text.take(600))
                 }
             }
 
@@ -174,12 +175,9 @@ fun buildHikimaStoreContext(
     val inStock = products.filter { !it.isOutOfStock }
     appendLine("In-Stock Products: ${inStock.size}")
     if (products.isNotEmpty()) {
-        appendLine("Sample Products (up to 12):")
-        products.take(12).forEach { p ->
-            appendLine(
-                "- ${p.name} | Cat: ${p.parsedCategory.label} | Price: ${formatNgn(p.effectivePriceNgn)} | Stock: ${p.stockQty}"
-            )
-        }
+        appendLine("Products (top 6): " + products.take(6).joinToString("; ") {
+            "${it.name} ${formatNgn(it.effectivePriceNgn)} (${it.stockQty} left)"
+        })
     }
 
     if (isAdmin) {
@@ -204,12 +202,9 @@ fun buildHikimaStoreContext(
         appendLine("Sellers: $activeSellers approved, $pendingSellers pending")
         appendLine("China Import Shipments: ${imports.size}")
         if (imports.isNotEmpty()) {
-            imports.take(5).forEach { imp ->
-                appendLine(
-                    "- ${imp.productName} (${imp.quantity} units, ${imp.shippingMode}) | " +
-                        "Landed: ${formatNgn(imp.totalLandedCostNgn)} | Status: ${imp.parsedStatus.label}"
-                )
-            }
+            appendLine("Imports: " + imports.take(3).joinToString("; ") {
+                "${it.productName} x${it.quantity} ${formatNgn(it.totalLandedCostNgn)} (${it.parsedStatus.label})"
+            })
         }
     } else {
         appendLine("Your Orders Count: ${orders.size}")

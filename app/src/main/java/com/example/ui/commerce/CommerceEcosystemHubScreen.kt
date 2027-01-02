@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Store
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.SupportAgent
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -85,6 +86,7 @@ import com.example.data.commerce.ShopSettings
 import com.example.data.commerce.ShopStockTransfer
 import com.example.data.commerce.ShopTicket
 import com.example.data.commerce.TicketStatus
+import com.example.data.commerce.VerifiedBadge
 import com.example.data.commerce.computeChinaLandedCost
 import com.example.data.commerce.formatNgn
 import com.example.data.commerce.formatRmb
@@ -125,11 +127,23 @@ fun CommerceHubMenuScreen(
     lowStockCount: Int,
     openTicketsCount: Int,
     pendingSellersCount: Int,
+    pendingKycCount: Int = 0,
+    isMyKycVerified: Boolean = false,
     onOpenSubScreen: (CommerceSubScreen) -> Unit
 ) {
-    val modules = remember(isAdmin) {
+    val modules = remember(isAdmin, isMyKycVerified, pendingKycCount) {
         listOf(
             HubModuleItem(CommerceSubScreen.OWNER_CONTROL, "Owner Control Center", "Live KPIs, revenue, margin & ecosystem overview", Icons.Outlined.Dashboard, adminOnly = true),
+            HubModuleItem(
+                CommerceSubScreen.KYC,
+                if (isAdmin) "KYC Verification ($pendingKycCount)" else "KYC Verification",
+                when {
+                    isAdmin -> "Verify Users & Companies (CAC) • Grant Blue Badge"
+                    isMyKycVerified -> "Verified Blue Badge Active across Market & Chat"
+                    else -> "Verify User or Company (CAC) for Blue Badge"
+                },
+                Icons.Outlined.VerifiedUser
+            ),
             HubModuleItem(CommerceSubScreen.FINANCE, "Finance & Accounting", "P&L, COGS, expenses & double-entry ledger", Icons.Outlined.AccountBalance, adminOnly = true),
             HubModuleItem(CommerceSubScreen.DEBTS, "Debt Management", "Customer receivables, supplier payables & history", Icons.Outlined.MoneyOff, adminOnly = true),
             HubModuleItem(CommerceSubScreen.CHINA_IMPORTS, "China Imports", "RMB landed cost calculator, freight & customs", Icons.Outlined.FlightTakeoff, adminOnly = true),
@@ -158,12 +172,12 @@ fun CommerceHubMenuScreen(
                     KpiTile("Low Stock", lowStockCount.toString(), Icons.Outlined.Store, if (lowStockCount > 0) WarningAmber else SuccessEmerald, Modifier.weight(1f))
                 }
             }
-            if (openTicketsCount > 0 || pendingSellersCount > 0) {
+            if (openTicketsCount > 0 || pendingSellersCount > 0 || pendingKycCount > 0) {
                 item {
                     VaultCard(highlightGold = true) {
                         Text("Attention Queue", style = MaterialTheme.typography.titleSmall, color = ChampagneGold)
                         Text(
-                            "$pendingSellersCount pending seller(s) • $openTicketsCount open support ticket(s)",
+                            "$pendingKycCount pending KYC • $pendingSellersCount pending seller(s) • $openTicketsCount open ticket(s)",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -174,6 +188,7 @@ fun CommerceHubMenuScreen(
         items(modules, key = { it.screen.name }) { mod ->
             VaultCard(
                 highlightGold = mod.screen == CommerceSubScreen.OWNER_CONTROL ||
+                    mod.screen == CommerceSubScreen.KYC ||
                     mod.screen == CommerceSubScreen.CHINA_IMPORTS ||
                     mod.screen == CommerceSubScreen.HIKIMA_AI,
                 onClick = { onOpenSubScreen(mod.screen) },
@@ -426,7 +441,8 @@ fun SellersMarketplaceScreen(
     onApply: (String, String, String, String, String, String) -> Unit,
     onUpdateProfile: (String, String, String, String, String, String) -> Unit = { _, _, _, _, _, _ -> },
     onUpdateStatus: (String, SellerStatus, Long) -> Unit,
-    onOpenMyProducts: () -> Unit = {}
+    onOpenMyProducts: () -> Unit = {},
+    verifiedBadges: Map<String, VerifiedBadge> = emptyMap()
 ) {
     val currentSeller = mySeller ?: sellers.firstOrNull { it.ownerUid == profile.userId }
     var bizName by remember(currentSeller) { mutableStateOf(currentSeller?.businessName.orEmpty()) }
@@ -484,7 +500,14 @@ fun SellersMarketplaceScreen(
                     VaultCard(highlightGold = true) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(currentSeller.businessName, style = MaterialTheme.typography.titleLarge, color = TextPrimary, fontWeight = FontWeight.Bold)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(currentSeller.businessName, style = MaterialTheme.typography.titleLarge, color = TextPrimary, fontWeight = FontWeight.Bold)
+                                    val myBadge = verifiedBadges[currentSeller.ownerUid] ?: verifiedBadges[currentSeller.id]
+                                    if (myBadge != null) VerifiedBlueBadge(isCompany = myBadge.isCompany, size = 18.dp)
+                                }
                                 Text("${currentSeller.categoryFocus} • ${currentSeller.commissionPercent}% marketplace fee", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                             }
                             StatusPill(currentSeller.parsedStatus.label, fg, bg)
@@ -570,7 +593,14 @@ fun SellersMarketplaceScreen(
                 VaultCard(highlightGold = s.parsedStatus == SellerStatus.PENDING) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(s.businessName, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(s.businessName, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                val b = verifiedBadges[s.ownerUid] ?: verifiedBadges[s.id]
+                                if (b != null) VerifiedBlueBadge(isCompany = b.isCompany, size = 16.dp)
+                            }
                             Text("${s.ownerName} • ${s.phone.ifBlank { "No phone" }}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                             Text("${s.categoryFocus} • ${s.commissionPercent}% fee", style = MaterialTheme.typography.labelSmall, color = ChampagneGold)
                         }

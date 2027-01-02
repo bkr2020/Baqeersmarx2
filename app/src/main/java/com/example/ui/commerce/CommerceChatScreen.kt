@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,6 +57,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.UserProfile
 import com.example.data.commerce.ShopChatMessage
 import com.example.data.commerce.ShopChatThread
+import com.example.data.commerce.ShopLanguage
+import com.example.data.commerce.ShopSeller
+import com.example.data.commerce.VerifiedBadge
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.VaultCard
 import com.example.ui.components.formatTimestamp
@@ -79,8 +84,17 @@ fun CommerceChatScreen(
     observeMessages: (String) -> Flow<List<ShopChatMessage>>,
     onSelectThread: (ShopChatThread?) -> Unit,
     onStartGeneralChat: () -> Unit,
-    onSendMessage: (String, String) -> Unit
+    onSendMessage: (String, String) -> Unit,
+    approvedSellers: List<ShopSeller> = emptyList(),
+    verifiedBadges: Map<String, VerifiedBadge> = emptyMap(),
+    onStartShopChat: (ShopSeller) -> Unit = {},
+    language: ShopLanguage = ShopLanguage.ENGLISH
 ) {
+    val isHausa = language == ShopLanguage.HAUSA
+    val chatableShops = remember(approvedSellers, profile.userId) {
+        approvedSellers.filter { it.ownerUid != profile.userId && it.id != profile.userId }
+    }
+
     if (activeThread == null) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().background(VoidNavy),
@@ -105,8 +119,90 @@ fun CommerceChatScreen(
                                 Icon(Icons.Outlined.Storefront, contentDescription = null, tint = ChampagneGold)
                             }
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Message Baqeer SmartX", style = MaterialTheme.typography.titleMedium, color = ChampagneGold)
-                                Text("Ask about orders, stock, delivery or pricing", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = if (isHausa) "Yi magana da Baqeer SmartX" else "Message Baqeer SmartX",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = ChampagneGold
+                                    )
+                                    VerifiedBlueBadge(isCompany = true, size = 16.dp)
+                                }
+                                Text(
+                                    text = if (isHausa) "Tambayi game da oda, kaya, isarwa ko farashi" else "Ask about orders, stock, delivery or pricing",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (chatableShops.isNotEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = if (isHausa) "Shagunan da za ka iya magana da su" else "Message a Verified Shop",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = ChampagneGold,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(chatableShops, key = { it.id }) { shop ->
+                                Surface(
+                                    color = SurfaceNavy,
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, BorderNavy),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { onStartShopChat(shop) }
+                                        .testTag("chat_shop_${shop.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.size(34.dp).clip(CircleShape).background(GoldContainer),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = shop.businessName.take(1).uppercase().ifBlank { "S" },
+                                                color = ChampagneGold,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        Column {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = shop.businessName,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = TextPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (verifiedBadges.containsKey(shop.ownerUid) || verifiedBadges.containsKey(shop.id)) {
+                                                    VerifiedBlueBadge(
+                                                        isCompany = (verifiedBadges[shop.ownerUid] ?: verifiedBadges[shop.id])?.isCompany == true,
+                                                        size = 14.dp
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = if (isHausa) "Danna don magana" else "Tap to chat",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextSecondary
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -116,11 +212,13 @@ fun CommerceChatScreen(
             if (threads.isEmpty()) {
                 item {
                     EmptyStateCard(
-                        title = "No Conversations Yet",
+                        title = if (isHausa) "Babu Tattaunawa Tukunna" else "No Conversations Yet",
                         subtitle = if (isAdmin)
                             "Customer inquiries from product pages will appear here."
+                        else if (isHausa)
+                            "Danna kowane shago a sama ko ka danna Chat Seller a kan kaya don fara magana."
                         else
-                            "Tap Chat Seller on any product to start messaging.",
+                            "Tap any shop above or Chat Seller on any product to start messaging.",
                         icon = Icons.Outlined.ChatBubbleOutline
                     )
                 }
@@ -151,14 +249,29 @@ fun CommerceChatScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text(
-                                        text = peerName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = TextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    val peerUid = if (isAdmin || thread.sellerUid == profile.userId) thread.buyerUid else thread.sellerUid
+                                    val peerBadge = verifiedBadges[peerUid]
+                                    val isPeerVerified = peerUid == "BAQEER" || peerBadge != null
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = peerName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (isPeerVerified) {
+                                            VerifiedBlueBadge(
+                                                isCompany = peerUid == "BAQEER" || peerBadge?.isCompany == true,
+                                                size = 14.dp
+                                            )
+                                        }
+                                    }
                                     Text(
                                         text = formatTimestamp(thread.updatedAt),
                                         style = MaterialTheme.typography.labelSmall,
@@ -216,12 +329,26 @@ fun CommerceChatScreen(
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "All chats", tint = ChampagneGold)
                     }
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (isAdmin || activeThread.sellerUid == profile.userId) activeThread.buyerName else activeThread.sellerName,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary,
-                            fontWeight = FontWeight.Bold
-                        )
+                        val headerPeerUid = if (isAdmin || activeThread.sellerUid == profile.userId) activeThread.buyerUid else activeThread.sellerUid
+                        val headerBadge = verifiedBadges[headerPeerUid]
+                        val headerVerified = headerPeerUid == "BAQEER" || headerBadge != null
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = if (isAdmin || activeThread.sellerUid == profile.userId) activeThread.buyerName else activeThread.sellerName,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (headerVerified) {
+                                VerifiedBlueBadge(
+                                    isCompany = headerPeerUid == "BAQEER" || headerBadge?.isCompany == true,
+                                    size = 16.dp
+                                )
+                            }
+                        }
                         Text(
                             text = "Re: ${activeThread.productName}",
                             style = MaterialTheme.typography.labelSmall,
@@ -268,11 +395,20 @@ fun CommerceChatScreen(
                         ) {
                             Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                                 if (!isMine) {
-                                    Text(
-                                        text = msg.senderName,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = ChampagneGold
-                                    )
+                                    val senderBadge = verifiedBadges[msg.senderUid]
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = msg.senderName,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ChampagneGold
+                                        )
+                                        if (senderBadge != null) {
+                                            VerifiedBlueBadge(isCompany = senderBadge.isCompany, size = 12.dp)
+                                        }
+                                    }
                                 }
                                 Text(text = msg.text, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
                                 Text(

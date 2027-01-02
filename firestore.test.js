@@ -1147,6 +1147,12 @@ test("Multi-photo/video products, transferTrackingId orders, and buyer-seller di
     })
   );
 
+  // Non-admin buyer can check if a brand-new chat thread exists before creating it (no PERMISSION_DENIED)
+  const newThreadSnap = await assertSucceeds(
+    agentA.collection("shop_chats").doc("chat_a_new_check").get()
+  );
+  if (newThreadSnap.exists) throw new Error("Expected non-existent chat snapshot");
+
   // Direct Buyer-Seller Chat Thread RBAC
   await assertSucceeds(
     agentA.collection("shop_chats").doc("chat_a_1").set({
@@ -1157,12 +1163,13 @@ test("Multi-photo/video products, transferTrackingId orders, and buyer-seller di
       productId: "prd_media_ok",
       productName: "Royal Gold Necklace Set",
       lastMessage: "",
+      lastSenderUid: AGENT_A_UID,
       createdAt: t,
       updatedAt: t,
     })
   );
 
-  // Cross-user (Agent B) cannot read or message Agent A's thread
+  // Cross-user (Agent B) cannot read or message Agent A's existing thread
   await assertFails(agentB.collection("shop_chats").doc("chat_a_1").get());
   await assertFails(
     agentB.collection("shop_chats").doc("chat_a_1").collection("messages").doc("m_bad").set({
@@ -1466,3 +1473,200 @@ test("Multi-vendor marketplace: seller profiles & bank info, own-product CRUD, s
   // Approved seller can delete their own product
   await assertSucceeds(agentA.collection("shop_products").doc("prd_seller_a").delete());
 });
+
+test("User & Company KYC verification and public blue verified_badges RBAC", async () => {
+  await seedBaseFixtures();
+  const agentA = testEnv.authenticatedContext(AGENT_A_UID).firestore();
+  const agentB = testEnv.authenticatedContext(AGENT_B_UID).firestore();
+  const admin = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const t = pastDate(10000);
+
+  // Agent A submits Company KYC (starts PENDING)
+  await assertSucceeds(
+    agentA.collection("shop_kyc").doc(AGENT_A_UID).set({
+      userId: AGENT_A_UID,
+      userName: "Agent Alpha",
+      userEmail: "agenta@baqeer.com",
+      kycType: "COMPANY",
+      fullName: "Alpha Director",
+      idType: "NIN",
+      idNumber: "12345678901",
+      companyName: "Kano Gold Ltd",
+      rcNumber: "RC123456",
+      tinNumber: "TIN998877",
+      businessAddress: "Kano Municipal",
+      documentImageUrl: "data:image/jpeg;base64,/9j/4AAQ",
+      cacDocImageUrl: "data:image/jpeg;base64,/9j/4AAQ",
+      status: "PENDING",
+      adminNote: "",
+      reviewedByUid: "",
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // Agent A notifies ADMIN_TEAM of KYC_STATUS_UPDATE
+  await assertSucceeds(
+    agentA.collection("notifications").doc("ntf_kyc_1").set({
+      recipientUid: "ADMIN_TEAM",
+      title: "New KYC Submission",
+      message: "Kano Gold Ltd submitted Company KYC.",
+      type: "KYC_STATUS_UPDATE",
+      read: false,
+      referenceId: AGENT_A_UID,
+      createdAt: t,
+    })
+  );
+
+  // Privacy: Agent B CANNOT read Agent A's private KYC or list shop_kyc
+  await assertFails(agentB.collection("shop_kyc").doc(AGENT_A_UID).get());
+  await assertFails(agentB.collection("shop_kyc").get());
+
+  // Security: Agent A CANNOT self-approve KYC or forge verified_badges
+  await assertFails(
+    agentA.collection("shop_kyc").doc(AGENT_A_UID).update({
+      status: "APPROVED",
+      updatedAt: pastDate(5000),
+    })
+  );
+  await assertFails(
+    agentA.collection("verified_badges").doc(AGENT_A_UID).set({
+      userId: AGENT_A_UID,
+      badgeType: "COMPANY",
+      label: "Kano Gold Ltd",
+      verified: true,
+      updatedAt: pastDate(5000),
+    })
+  );
+
+  // Agent B submits Individual USER KYC
+  await assertSucceeds(
+    agentB.collection("shop_kyc").doc(AGENT_B_UID).set({
+      userId: AGENT_B_UID,
+      userName: "Agent Beta",
+      userEmail: "agentb@baqeer.com",
+      kycType: "USER",
+      fullName: "Beta Citizen",
+      idType: "PASSPORT",
+      idNumber: "A12345678",
+      companyName: "",
+      rcNumber: "",
+      tinNumber: "",
+      businessAddress: "",
+      documentImageUrl: "",
+      cacDocImageUrl: "",
+      status: "PENDING",
+      adminNote: "",
+      reviewedByUid: "",
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // Admin lists all KYC, rejects Agent B, approves Agent A (creates public blue badge)
+  await assertSucceeds(admin.collection("shop_kyc").get());
+  await assertSucceeds(
+    admin.collection("shop_kyc").doc(AGENT_B_UID).update({
+      status: "REJECTED",
+      adminNote: "Upload clearer passport photo",
+      reviewedByUid: ADMIN_UID,
+      reviewedAt: pastDate(4000),
+      updatedAt: pastDate(4000),
+    })
+  );
+  await assertSucceeds(
+    agentB.collection("shop_kyc").doc(AGENT_B_UID).update({
+      status: "PENDING",
+      adminNote: "",
+      documentImageUrl: "data:image/jpeg;base64,/9j/4AAQ",
+      updatedAt: pastDate(3000),
+    })
+  );
+  await assertSucceeds(
+    admin.collection("shop_kyc").doc(AGENT_A_UID).update({
+      status: "APPROVED",
+      adminNote: "Verified CAC & Director ID",
+      reviewedByUid: ADMIN_UID,
+      reviewedAt: pastDate(2000),
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    admin.collection("verified_badges").doc(AGENT_A_UID).set({
+      userId: AGENT_A_UID,
+      badgeType: "COMPANY",
+      label: "Kano Gold Ltd",
+      verified: true,
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Any signed-in user can read public verified_badges (zero PII) to render blue checkmark
+  await assertSucceeds(agentB.collection("verified_badges").doc(AGENT_A_UID).get());
+  await assertSucceeds(agentB.collection("verified_badges").get());
+  await assertFails(admin.collection("shop_kyc").doc(AGENT_A_UID).delete());
+});
+
+test("Product reviews (shop_reviews): signed-in read, valid rating/comment create, author/admin update & delete", async () => {
+  await seedBaseFixtures();
+  const unauth = testEnv.unauthenticatedContext().firestore();
+  const agentA = testEnv.authenticatedContext(AGENT_A_UID).firestore();
+  const agentB = testEnv.authenticatedContext(AGENT_B_UID).firestore();
+  const admin = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const t = pastDate(8000);
+
+  // Unauthenticated denied
+  await assertFails(unauth.collection("shop_reviews").get());
+
+  // Valid review creation by Agent A
+  const validReview = {
+    productId: "prd_1",
+    sellerUid: "BAQEER",
+    buyerUid: AGENT_A_UID,
+    buyerName: "Agent Alpha",
+    rating: 5,
+    comment: "Excellent quality, fast delivery!",
+    variantLabel: "50ml Bottle",
+    createdAt: t,
+  };
+  await assertSucceeds(agentA.collection("shop_reviews").doc("rev_1").set(validReview));
+
+  // Invalid ratings, spoofed buyerUid, or too-short comment rejected
+  await assertFails(
+    agentA.collection("shop_reviews").doc("rev_r0").set({ ...validReview, rating: 0 })
+  );
+  await assertFails(
+    agentA.collection("shop_reviews").doc("rev_r6").set({ ...validReview, rating: 6 })
+  );
+  await assertFails(
+    agentA.collection("shop_reviews").doc("rev_spoof").set({ ...validReview, buyerUid: AGENT_B_UID })
+  );
+  await assertFails(
+    agentA.collection("shop_reviews").doc("rev_short").set({ ...validReview, comment: "a" })
+  );
+
+  // Signed-in users can read & list reviews
+  await assertSucceeds(agentB.collection("shop_reviews").doc("rev_1").get());
+  await assertSucceeds(agentB.collection("shop_reviews").get());
+
+  // Cross-user update & delete denied
+  await assertFails(
+    agentB.collection("shop_reviews").doc("rev_1").update({
+      rating: 1,
+      comment: "Fake edit",
+    })
+  );
+  await assertFails(agentB.collection("shop_reviews").doc("rev_1").delete());
+
+  // Author can update own review
+  await assertSucceeds(
+    agentA.collection("shop_reviews").doc("rev_1").update({
+      rating: 4,
+      comment: "Updated: very good overall!",
+    })
+  );
+
+  // Admin can delete a review (moderation)
+  await assertSucceeds(admin.collection("shop_reviews").doc("rev_1").delete());
+});
+

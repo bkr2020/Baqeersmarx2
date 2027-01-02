@@ -43,6 +43,9 @@ class CommerceRepository(private val db: FirebaseFirestore) {
         const val COL_WALLETS = "wallets"
         const val COL_WALLET_TX = "wallet_transactions"
         const val COL_NOTIFICATIONS = "notifications"
+        const val COL_KYC = "shop_kyc"
+        const val COL_VERIFIED_BADGES = "verified_badges"
+        const val COL_REVIEWS = "shop_reviews"
         const val SETTINGS_DOC_ID = "store_config"
     }
 
@@ -1184,6 +1187,47 @@ class CommerceRepository(private val db: FirebaseFirestore) {
         )
     }
 
+    suspend fun startOrGetShopChat(
+        buyer: UserProfile,
+        sellerUid: String,
+        sellerName: String
+    ): Result<ShopChatThread> = safeCall(OperationType.WRITE, COL_CHATS) {
+        val uid = requireUserId()
+        val cleanSellerUid = sellerUid.ifBlank { "BAQEER" }
+        val cleanSellerName = sellerName.ifBlank { "Baqeer SmartX" }
+        val threadId = "cht_${uid.take(12)}_shop_${cleanSellerUid.take(12)}"
+            .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        val ref = db.collection(COL_CHATS).document(threadId)
+        val snap = ref.get().await()
+        if (snap.exists()) {
+            val existing = snap.toObject(ShopChatThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            if (existing != null) return@safeCall existing
+        }
+        val now = FieldValue.serverTimestamp()
+        val data = mapOf(
+            "productId" to "shop_${cleanSellerUid.take(40)}",
+            "productName" to "$cleanSellerName • Direct Chat".take(100),
+            "buyerUid" to uid,
+            "buyerName" to buyer.displayName.take(80),
+            "sellerUid" to cleanSellerUid.take(128),
+            "sellerName" to cleanSellerName.take(80),
+            "lastMessage" to "",
+            "lastSenderUid" to uid,
+            "createdAt" to now,
+            "updatedAt" to now
+        )
+        ref.set(data).await()
+        ShopChatThread(
+            id = threadId,
+            productId = "shop_${cleanSellerUid.take(40)}",
+            productName = "$cleanSellerName • Direct Chat".take(100),
+            buyerUid = uid,
+            buyerName = buyer.displayName,
+            sellerUid = cleanSellerUid,
+            sellerName = cleanSellerName
+        )
+    }
+
     suspend fun sendChatMessage(
         chatId: String,
         sender: UserProfile,
@@ -1214,5 +1258,219 @@ class CommerceRepository(private val db: FirebaseFirestore) {
             )
         )
         batch.commit().await()
+    }
+
+    // ---- User & Company KYC Verification + Public Blue Badges ----
+
+    fun observeMyKyc(uid: String): Flow<KycRecord?> = callbackFlow {
+        if (uid.isBlank()) {
+            trySend(null)
+            awaitClose { }
+            return@callbackFlow
+        }
+        val reg = db.collection(COL_KYC).document(uid)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.GET, "$COL_KYC/$uid")
+                    trySend(null)
+                    return@addSnapshotListener
+                }
+                val record = try {
+                    if (snap?.exists() == true) {
+                        snap.toObject(KycRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else null
+                } catch (_: Exception) {
+                    null
+                }
+                trySend(record)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    fun observeAllKyc(): Flow<List<KycRecord>> =
+        observeQuery(db.collection(COL_KYC), COL_KYC)
+
+    fun observeVerifiedBadges(): Flow<Map<String, VerifiedBadge>> = callbackFlow {
+        val reg = db.collection(COL_VERIFIED_BADGES)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, COL_VERIFIED_BADGES)
+                    trySend(emptyMap())
+                    return@addSnapshotListener
+                }
+                val map = buildMap {
+                    snap?.documents.orEmpty().forEach { doc ->
+                        val b = try {
+                            doc.toObject(VerifiedBadge::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (b != null && b.verified) {
+                            put(b.userId.ifBlank { doc.id }, b)
+                        }
+                    }
+                }
+                trySend(map)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun submitKyc(
+        profile: UserProfile,
+        kycType: KycType,
+        fullName: String,
+        idType: KycIdType,
+        idNumber: String,
+        companyName: String,
+        rcNumber: String,
+        tinNumber: String,
+        businessAddress: String,
+        documentImageUrl: String,
+        cacDocImageUrl: String
+    ): Result<Unit> = safeCall(OperationType.WRITE, "$COL_KYC/${profile.userId}") {
+        val uid = requireUserId()
+        val cleanName = fullName.trim().take(100)
+        val cleanId = idNumber.trim().take(40)
+        val cleanCompany = companyName.trim().take(100)
+        val cleanRc = rcNumber.trim().take(40)
+        if (cleanName.length < 2) throw IllegalArgumentException("Enter your full legal name.")
+        if (cleanId.length < 4) throw IllegalArgumentException("Enter a valid ID number (minimum 4 characters).")
+        if (kycType == KycType.COMPANY && (cleanCompany.length < 2 || cleanRc.length < 3)) {
+            throw IllegalArgumentException("Company Name and CAC RC/BN Number are required for Company KYC.")
+        }
+
+        val kycRef = db.collection(COL_KYC).document(uid)
+        val existingSnap = kycRef.get().await()
+        val now = FieldValue.serverTimestamp()
+        val baseData = mutableMapOf<String, Any>(
+            "userId" to uid,
+            "userName" to profile.displayName.take(80),
+            "userEmail" to profile.email.take(160),
+            "kycType" to kycType.name,
+            "fullName" to cleanName,
+            "idType" to idType.name,
+            "idNumber" to cleanId,
+            "companyName" to (if (kycType == KycType.COMPANY) cleanCompany else ""),
+            "rcNumber" to (if (kycType == KycType.COMPANY) cleanRc else ""),
+            "tinNumber" to (if (kycType == KycType.COMPANY) tinNumber.trim().take(40) else ""),
+            "businessAddress" to businessAddress.trim().take(200),
+            "documentImageUrl" to documentImageUrl,
+            "cacDocImageUrl" to (if (kycType == KycType.COMPANY) cacDocImageUrl else ""),
+            "status" to KycStatus.PENDING.name,
+            "adminNote" to "",
+            "reviewedByUid" to "",
+            "updatedAt" to now
+        )
+        val batch = db.batch()
+        if (existingSnap.exists()) {
+            batch.update(kycRef, baseData)
+        } else {
+            baseData["createdAt"] = now
+            batch.set(kycRef, baseData)
+        }
+        val label = if (kycType == KycType.COMPANY) "$cleanCompany (Company KYC)" else "${profile.displayName} (User KYC)"
+        batch.set(
+            db.collection(COL_NOTIFICATIONS).document(newDocId("ntf")),
+            mapOf(
+                "recipientUid" to "ADMIN_TEAM",
+                "title" to "New KYC Submission".take(100),
+                "message" to "$label submitted verification documents for review.".take(300),
+                "type" to "KYC_STATUS_UPDATE",
+                "read" to false,
+                "referenceId" to uid,
+                "createdAt" to now
+            )
+        )
+        batch.commit().await()
+    }
+
+    suspend fun reviewKyc(
+        record: KycRecord,
+        approve: Boolean,
+        adminNote: String,
+        admin: UserProfile
+    ): Result<Unit> = safeCall(OperationType.UPDATE, "$COL_KYC/${record.userId}") {
+        requireUserId()
+        val now = FieldValue.serverTimestamp()
+        val targetUid = record.userId.ifBlank { record.id }
+        val kycRef = db.collection(COL_KYC).document(targetUid)
+        val badgeRef = db.collection(COL_VERIFIED_BADGES).document(targetUid)
+        val batch = db.batch()
+        batch.update(
+            kycRef,
+            mapOf(
+                "status" to if (approve) KycStatus.APPROVED.name else KycStatus.REJECTED.name,
+                "adminNote" to adminNote.trim().take(300),
+                "reviewedByUid" to admin.userId,
+                "reviewedAt" to now,
+                "updatedAt" to now
+            )
+        )
+        val badgeLabel = if (record.parsedType == KycType.COMPANY && record.companyName.isNotBlank()) {
+            record.companyName.take(100)
+        } else {
+            record.fullName.ifBlank { record.userName }.take(100)
+        }
+        if (approve) {
+            batch.set(
+                badgeRef,
+                mapOf(
+                    "userId" to targetUid,
+                    "badgeType" to record.parsedType.name,
+                    "label" to badgeLabel.ifBlank { "Verified" },
+                    "verified" to true,
+                    "updatedAt" to now
+                )
+            )
+        } else {
+            batch.delete(badgeRef)
+        }
+        batch.set(
+            db.collection(COL_NOTIFICATIONS).document(newDocId("ntf")),
+            mapOf(
+                "recipientUid" to targetUid,
+                "title" to if (approve) "KYC Verified! Blue Badge Active" else "KYC Review Update",
+                "message" to if (approve) {
+                    "Your ${record.parsedType.label} is approved. Your blue verified checkmark is now live across SmartX Market & Chat."
+                } else {
+                    "Your KYC submission was rejected: ${adminNote.ifBlank { "Please re-submit clear documents." }}"
+                }.take(300),
+                "type" to "KYC_STATUS_UPDATE",
+                "read" to false,
+                "referenceId" to targetUid,
+                "createdAt" to now
+            )
+        )
+        batch.commit().await()
+    }
+
+    // ---- Product Reviews & Ratings ----
+
+    fun observeReviews(): Flow<List<ShopReview>> =
+        observeQuery(db.collection(COL_REVIEWS), COL_REVIEWS)
+
+    suspend fun submitReview(
+        profile: UserProfile,
+        product: ShopProduct,
+        rating: Int,
+        comment: String
+    ): Result<Unit> = safeCall(OperationType.CREATE, COL_REVIEWS) {
+        val uid = requireUserId()
+        val cleanComment = comment.trim().take(500)
+        if (cleanComment.length < 2) throw IllegalArgumentException("Please write a short review comment.")
+        val safeRating = rating.coerceIn(1, 5)
+        val reviewId = newDocId("rev")
+        db.collection(COL_REVIEWS).document(reviewId).set(
+            mapOf(
+                "productId" to product.id,
+                "sellerUid" to product.sellerUid.ifBlank { "BAQEER" },
+                "buyerUid" to uid,
+                "buyerName" to profile.displayName.take(80),
+                "rating" to safeRating,
+                "comment" to cleanComment,
+                "variantLabel" to product.variantLabel.take(60),
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
     }
 }

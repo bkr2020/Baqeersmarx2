@@ -216,9 +216,10 @@ fun HikimaAiScreen(
         }
     }
 
-    LaunchedEffect(messages.size, messages.lastOrNull()?.text?.length) {
+    val lastTextLen = messages.lastOrNull()?.text?.length ?: 0
+    LaunchedEffect(messages.size, lastTextLen / 40) {
         if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+            listState.scrollToItem(messages.lastIndex)
         }
     }
 
@@ -264,7 +265,7 @@ fun HikimaAiScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(Modifier.height(2.dp))
-                    StatusPill("LIVE • GEMINI", SuccessEmerald, SuccessContainer)
+                    StatusPill("FAST • GEMINI", SuccessEmerald, SuccessContainer)
                 }
                 if (messages.isNotEmpty()) {
                     IconButton(

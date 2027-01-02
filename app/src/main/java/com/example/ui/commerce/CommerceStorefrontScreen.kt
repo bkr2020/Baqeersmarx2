@@ -102,6 +102,7 @@ import com.example.data.commerce.ShopSeller
 import com.example.data.commerce.ShopSettings
 import com.example.data.commerce.ShopStrings
 import com.example.data.commerce.formatNgn
+import com.example.data.commerce.VerifiedBadge
 import com.example.data.commerce.generateTransferTrackingId
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.StatusPill
@@ -141,9 +142,12 @@ fun CommerceStorefrontScreen(
     onCheckout: (CheckoutPayload) -> Unit,
     onFindCoupon: (String) -> ShopPromotion?,
     approvedSellers: List<ShopSeller> = emptyList(),
+    verifiedBadges: Map<String, VerifiedBadge> = emptyMap(),
     onOpenVoucherData: () -> Unit = {},
     onOpenSellerCenter: () -> Unit = {},
-    onChatSeller: (ShopProduct?) -> Unit = {}
+    onOpenChatInbox: () -> Unit = {},
+    onChatSeller: (ShopProduct?) -> Unit = {},
+    onOpenProductDetail: ((ShopProduct) -> Unit)? = null
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(ProductCategory.ALL) }
@@ -243,7 +247,7 @@ fun CommerceStorefrontScreen(
                         .weight(1f)
                         .height(54.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .clickable { onChatSeller(null) }
+                        .clickable { onOpenChatInbox() }
                         .testTag("market_chat_seller_button")
                 ) {
                     Row(
@@ -461,13 +465,27 @@ fun CommerceStorefrontScreen(
                         )
                     }
                     items(shopEntries, key = { it.first }) { (uid, shopName, count) ->
+                        val shopVerified = uid == "BAQEER" || verifiedBadges.containsKey(uid)
                         FilterChip(
                             selected = selectedSellerUid == uid,
                             onClick = { selectedSellerUid = if (selectedSellerUid == uid) null else uid },
                             leadingIcon = {
                                 Icon(Icons.Outlined.Storefront, contentDescription = null, modifier = Modifier.size(16.dp))
                             },
-                            label = { Text("$shopName ($count)", maxLines = 1) },
+                            label = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text("$shopName ($count)", maxLines = 1)
+                                    if (shopVerified) {
+                                        VerifiedBlueBadge(
+                                            isCompany = uid == "BAQEER" || verifiedBadges[uid]?.isCompany == true,
+                                            size = 14.dp
+                                        )
+                                    }
+                                }
+                            },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = GoldContainer,
                                 selectedLabelColor = ChampagneGold
@@ -518,12 +536,18 @@ fun CommerceStorefrontScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     rowItems.forEach { product ->
+                        val sellerBadge = verifiedBadges[product.sellerUid]
+                        val isSellerVerified = product.sellerUid == "BAQEER" || sellerBadge != null
                         ShoplineProductGridCard(
                             product = product,
                             isWishlisted = product.id in wishlistIds,
+                            isSellerVerified = isSellerVerified,
+                            isCompanyBadge = product.sellerUid == "BAQEER" || sellerBadge?.isCompany == true,
                             language = language,
                             modifier = Modifier.weight(1f),
-                            onClick = { selectedProduct = product },
+                            onClick = {
+                                if (onOpenProductDetail != null) onOpenProductDetail(product) else selectedProduct = product
+                            },
                             onToggleWishlist = { onToggleWishlist(product.id) },
                             onAddToCart = { onAddToCart(product) }
                         )
@@ -612,7 +636,21 @@ fun CommerceStorefrontScreen(
                         item { Text(p.description, style = MaterialTheme.typography.bodySmall, color = TextSecondary) }
                     }
                     item {
-                        Text("Seller: ${p.sellerName} • SKU: ${p.sku}", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        val badge = verifiedBadges[p.sellerUid]
+                        val isVerified = p.sellerUid == "BAQEER" || badge != null
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text("Seller: ${p.sellerName}", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                            if (isVerified) {
+                                VerifiedBlueBadge(
+                                    isCompany = p.sellerUid == "BAQEER" || badge?.isCompany == true,
+                                    size = 14.dp
+                                )
+                            }
+                            Text("• SKU: ${p.sku}", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        }
                     }
                     item {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -717,6 +755,8 @@ fun CommerceStorefrontScreen(
 private fun ShoplineProductGridCard(
     product: ShopProduct,
     isWishlisted: Boolean,
+    isSellerVerified: Boolean = false,
+    isCompanyBadge: Boolean = false,
     language: ShopLanguage,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
@@ -847,13 +887,22 @@ private fun ShoplineProductGridCard(
                     overflow = TextOverflow.Ellipsis,
                     lineHeight = 17.sp
                 )
-                Text(
-                    text = product.sellerName.ifBlank { "Baqeer SmartX" },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ChampagneGold.copy(alpha = 0.9f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = product.sellerName.ifBlank { "Baqeer SmartX" },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ChampagneGold.copy(alpha = 0.9f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (isSellerVerified) {
+                        VerifiedBlueBadge(isCompany = isCompanyBadge, size = 13.dp)
+                    }
+                }
                 Text(
                     text = when {
                         product.isOutOfStock -> ShopStrings.outOfStock(language)
